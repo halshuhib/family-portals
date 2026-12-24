@@ -3,7 +3,7 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.3';
+ const VERSION='0.3.4';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
  const ROLES=['owner','partner','member','child'];
  const DAY=86400000;
@@ -197,7 +197,7 @@ const FPCore=(()=>{
  }
  function clockLine(t=Date.now()){const d=new Date(t);if(isNaN(d))return'--';return new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true,timeZone:'Asia/Riyadh'}).format(d)}
  function compareVersions(a,b){const x=String(a||'').split('.').map(Number),y=String(b||'').split('.').map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)?1:-1}return 0}
- function updateStatus(current,latest){if(!latest)return{state:'unknown',message:'تعذر التحقق من التحديثات'};return compareVersions(latest,current)>0?{state:'available',message:`يوجد تحديث جديد v${latest}`}:{state:'current',message:'أنت على أحدث إصدار'}}
+ function updateStatus(current,latest,dismissed){if(!latest)return{state:'unknown',message:'تعذر التحقق من التحديثات'};if(compareVersions(latest,current)<=0)return{state:'current',message:'أنت على أحدث إصدار'};if(dismissed&&String(dismissed)===String(latest))return{state:'dismissed',message:'طُبّق التحديث'};return{state:'available',message:`يوجد تحديث جديد v${latest}`}}
  function scoped(items,user){return items.filter(x=>canAccessFamily(user,x.familyId)&&!x.archived)}
  return{VERSION,THEMES,PLANS,ROLES,DAY,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped};
 })();

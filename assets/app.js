@@ -21,7 +21,9 @@ const roleName={owner:'مالك العائلة',partner:'شريك إدارة',me
 function pwField(id,label,ac='new-password'){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${ac}"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
 
 function render(){
- const u=me(),admin=session&&session.kind==='admin';
+ let u=me();
+ if(session&&session.kind==='user'&&!u){session=null;sessionStorage.removeItem('fpc-session')}
+ const admin=session&&session.kind==='admin';
  $('#logout').hidden=!session;
  $('#who').textContent=u?`${u.name} — ${roleName[u.role]}`:admin?'مدير المنصة — الاشتراكات فقط':'';
  if(admin)return renderAdmin();
@@ -473,14 +475,42 @@ $('#logout').onclick=async()=>{if(!await confirmBox('تسجيل الخروج؟')
    await audio.play();label.textContent='إيقاف: '+(j.title||'أحدث حلقة تك الخليج');
   }catch(e){label.textContent='تك الخليج — أحدث حلقة';alert('تعذر تشغيل البودكاست: '+e.message)}
  };
+ const homeBtn=$('#homeBtn');
+ if(homeBtn)homeBtn.onclick=()=>{
+  if(session&&session.kind==='admin')adminTab='subs';else if(me())tab='today';
+  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+  render();window.scrollTo({top:0,behavior:'smooth'});
+ };
  async function checkUpdate(manual){
   const banner=$('#updateBanner');
+  const dismissKey='fpc-update-dismissed';
+  const hideLater=()=>setTimeout(()=>{banner.hidden=true},4500);
   try{
-   const r=await fetch('version.json',{cache:'no-store'});if(!r.ok)throw new Error('x');
-   const j=await r.json(),st=FPCore.updateStatus(FPCore.VERSION,j.version);
-   if(st.state==='available'){banner.hidden=false;banner.innerHTML=`🔔 <b>${st.message}</b> — حدّث الصفحة للحصول عليه.${j.notes?' '+esc(j.notes):''} <button onclick="location.reload()">تحديث الآن</button>`}
-   else if(manual){banner.hidden=false;banner.textContent='✅ '+st.message+' (v'+FPCore.VERSION+')'}
-  }catch(e){if(manual){banner.hidden=false;banner.textContent='تعذر التحقق من التحديثات الآن؛ إصدارك v'+FPCore.VERSION}}
+   const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('x');
+   const j=await r.json();
+   const dismissed=manual?null:localStorage.getItem(dismissKey);
+   const st=FPCore.updateStatus(FPCore.VERSION,j.version,dismissed);
+   if(st.state==='available'){
+    banner.hidden=false;
+    banner.innerHTML=`🔔 <b>${st.message}</b> — حدّث الصفحة للحصول عليه.${j.notes?' '+esc(j.notes):''} <button id="updateNow" type="button">تحديث الآن</button> <button id="updateClose" class="ghost" type="button" aria-label="إغلاق تنبيه التحديث">✕</button>`;
+    $('#updateClose').onclick=()=>{banner.hidden=true};
+    $('#updateNow').onclick=()=>{
+     banner.hidden=true;
+     try{localStorage.setItem(dismissKey,String(j.version))}catch(e){}
+     const u=new URL(location.href);
+     u.searchParams.set('v',String(j.version));u.searchParams.set('t',String(Date.now()));u.hash='';
+     location.replace(u.toString());
+    };
+   }else if(manual){
+    banner.hidden=false;
+    banner.innerHTML=`✅ ${esc(st.state==='dismissed'?'أنت على أحدث إصدار':st.message)} (v${FPCore.VERSION}) <button id="updateClose" class="ghost" type="button" aria-label="إغلاق تنبيه التحديث">✕</button>`;
+    $('#updateClose').onclick=()=>{banner.hidden=true};
+    hideLater();
+   }else banner.hidden=true;
+  }catch(e){
+   if(manual){banner.hidden=false;banner.textContent='تعذر التحقق من التحديثات الآن؛ إصدارك v'+FPCore.VERSION;hideLater()}
+   else banner.hidden=true;
+  }
  }
  $('#checkUpdate').onclick=()=>checkUpdate(true);
  checkUpdate(false);

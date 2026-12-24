@@ -23,8 +23,8 @@ t('البريد لا يتكرر',()=>assert.ok(C.validateHeadRegistration({famil
 t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.headerDateLine(Date.UTC(2026,11,24,5));assert.ok(d.includes('رجب'));assert.ok(d.includes('ديسمبر'));assert.equal((d.match(/هـ/g)||[]).length,1)});
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
-t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.3'));
+t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.4'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -75,4 +75,12 @@ t('دخول المدير ظاهر والنماذج تستجيب للإدخال',
  assert.ok(s.includes('مدير المنصة — دخول حسين كمالك للبوابة'));assert.ok(!s.includes('<details class="card admin-box">'));
  assert.ok(s.includes('onsubmit="event.preventDefault();login()"'));assert.ok(s.includes('onsubmit="event.preventDefault();registerFamily()"'));
  assert.ok(s.includes('الحسابات في التجربة المغلقة محلية في متصفح الجهاز'))});
+t('زر خروج مخفي عن الزائر ورئيسية وأيقونة بيت مخفية',()=>{const fs=require('fs');
+ const html=fs.readFileSync(__dirname+'/../index.html','utf8'),css=fs.readFileSync(__dirname+'/../assets/app.css','utf8'),
+ app=fs.readFileSync(__dirname+'/../assets/app.js','utf8');
+ assert.ok(css.includes('[hidden]{display:none!important}'));
+ assert.ok(html.includes('id="logout" hidden'));assert.ok(html.includes('id="homeBtn"'));assert.ok(html.includes('الصفحة الرئيسية'));
+ assert.ok(html.includes('class="portal-home"'));assert.ok(!html.includes('portal-link'));
+ assert.ok(app.includes("$('#logout').hidden=!session"));assert.ok(app.includes('fpc-update-dismissed'));
+ assert.ok(app.includes('banner.hidden=true'));assert.ok(!app.includes('onclick="location.reload()"'))});
 console.log(`\n${n}/${n} ناجحة`);
