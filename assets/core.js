@@ -3,7 +3,7 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.8';
+ const VERSION='0.3.9';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
  const ROLES=['owner','wife','son','daughter','partner','member','child'];
  const FAMILY_ROLES={owner:'رب الأسرة — كامل الصلاحية',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
@@ -347,6 +347,28 @@ const FPCore=(()=>{
    if(users.some(u=>clean(u.email).toLowerCase()===email))return'البريد مسجل ولا يمكن تكراره';
    return null;
  }
+
+ // دخول موحّد (v0.3.9): شاشة واحدة بالجوال أو البريد، والنظام يعرف نوع المستخدم
+ // من الحساب المطابق وكلمة مروره: مالك منصة، أو رب أسرة، أو زوجة، أو ابن/ابنة.
+ // إن طابقت البيانات نفسها حساب المالك وحساب عائلة معًا (بريد وكلمة مرور نفسهما)
+ // يعرض النظام اختيار اللوحة بدل تخمين النوع. لا كلمات مرور في الكود؛ مقارنة تجزئة فقط.
+ function resolveUnifiedLogin(db,identifier,passHash){
+   const data=db||{},users=Array.isArray(data.users)?data.users:[];
+   const ident=clean(identifier),email=ident.toLowerCase(),mobile=normalizeSaudiMobile(ident);
+   const adminIdentity=!!(data.admin&&email&&clean(data.admin.email).toLowerCase()===email);
+   const adminMatch=adminIdentity&&!!passHash&&data.admin.passHash===passHash;
+   const candidates=users.filter(u=>(email&&clean(u.email).toLowerCase()===email)||(mobile&&normalizeSaudiMobile(u.mobile)===mobile));
+   const userMatch=candidates.find(u=>!!passHash&&u.passHash===passHash)||null;
+   const empty=!users.length&&!data.admin;
+   if(adminMatch&&userMatch)return{state:'choice',kind:'choice',user:userMatch,role:userMatch.role,
+     choices:[{kind:'admin',label:'مالك المنصة',destination:'members'},
+              {kind:'user',label:FAMILY_ROLES[userMatch.role]||userMatch.role,role:userMatch.role,userId:userMatch.id,destination:'today'}]};
+   if(adminMatch)return{state:'ok',kind:'admin',role:'admin',label:'مالك المنصة',destination:'members'};
+   if(userMatch)return{state:'ok',kind:'user',user:userMatch,role:userMatch.role,
+     label:FAMILY_ROLES[userMatch.role]||userMatch.role,destination:'today'};
+   if(adminIdentity||candidates.length)return{state:'wrong-password',kind:null,empty:false};
+   return{state:'not-found',kind:null,empty};
+ }
  function headerDateLine(t=Date.now()){
    const d=new Date(t);if(isNaN(d))return'--';
    const tz='Asia/Riyadh';
@@ -688,6 +710,6 @@ const FPCore=(()=>{
  // إعادة ضبط المنصة للمالك: كل بيانات المنصة والعائلات، ويبقى حساب مدير المنصة وحده للدخول
  function resetPlatformData(db){return defaultDB(normalizeDB(db).admin)}
  function scoped(items,user){return items.filter(x=>canAccessFamily(user,x.familyId)&&!x.archived)}
- return{VERSION,THEMES,PLANS,COUPON_PLANS,PAYMENT_ACCOUNT_KINDS,SUBSCRIBER_STATES,ROLES,FAMILY_ROLES,AGE_BANDS,READY_TASKS,TASK_STATUSES,DAY,isHead,isParent,isChildRole,headHasFullAuthority,normalizeName,ownerOf,childFirstName,displayName,memberNameForRole,validateMemberName,parseDate,todayRiyadh,validBirthDate,ageFromBirthDate,formatAge,ageBand,readyTasksFor,readyTaskById,validateFamilyMemberInput,buildFamilyMember,canHeadCorrectMember,applyMemberCorrection,applyMemberContactUpdate,canSeeBirthDate,whatsappPhone,whatsappLink,memberWhatsappMessage,taskStatus,canAssignTask,buildAssignedTask,canViewTask,canClaimTask,canApproveTask,transitionTask,taskPointsInMonth,taskWhatsappMessage,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,paymentAccountKind,validatePaymentAccount,createPaymentAccount,updatePaymentAccount,payableAccounts,ensureDefaultAccount,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,subscriberSummary,subscriberSummaries,filterSubscribers,invoiceSummary,filterInvoices,blockFamily,unblockFamily,archiveFamily,restoreFamily,activateSubscription,suspendSubscription,resumeSubscription,extendTrial,setAutoRenew,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
+ return{VERSION,THEMES,PLANS,COUPON_PLANS,PAYMENT_ACCOUNT_KINDS,SUBSCRIBER_STATES,ROLES,FAMILY_ROLES,AGE_BANDS,READY_TASKS,TASK_STATUSES,DAY,isHead,isParent,isChildRole,headHasFullAuthority,normalizeName,ownerOf,childFirstName,displayName,memberNameForRole,validateMemberName,parseDate,todayRiyadh,validBirthDate,ageFromBirthDate,formatAge,ageBand,readyTasksFor,readyTaskById,validateFamilyMemberInput,buildFamilyMember,canHeadCorrectMember,applyMemberCorrection,applyMemberContactUpdate,canSeeBirthDate,whatsappPhone,whatsappLink,memberWhatsappMessage,taskStatus,canAssignTask,buildAssignedTask,canViewTask,canClaimTask,canApproveTask,transitionTask,taskPointsInMonth,taskWhatsappMessage,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,paymentAccountKind,validatePaymentAccount,createPaymentAccount,updatePaymentAccount,payableAccounts,ensureDefaultAccount,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,resolveUnifiedLogin,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,subscriberSummary,subscriberSummaries,filterSubscribers,invoiceSummary,filterInvoices,blockFamily,unblockFamily,archiveFamily,restoreFamily,activateSubscription,suspendSubscription,resumeSubscription,extendTrial,setAutoRenew,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
 })();
 if(typeof module!=='undefined')module.exports=FPCore;

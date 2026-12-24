@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.8'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.9'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -71,10 +71,12 @@ t('ملخص مالي إيرادات ومصروفات وصافي',()=>{const entr
 t('حركة مالية غير صالحة مرفوضة',()=>{assert.ok(C.validateFinanceEntry({kind:'x',title:'أ',amount:1}));
  assert.ok(C.validateFinanceEntry({kind:'expense',title:'',amount:1}));assert.throws(()=>C.createFinanceEntry({kind:'expense',title:'أ',amount:0},now))});
 
-t('دخول المدير ظاهر والنماذج تستجيب للإدخال',()=>{const s=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
- assert.ok(s.includes('مدير المنصة — دخول حسين كمالك للبوابة'));assert.ok(!s.includes('<details class="card admin-box">'));
+t('شاشة دخول واحدة والنماذج تستجيب للإدخال',()=>{const s=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ assert.equal((s.match(/id="login"/g)||[]).length,1); // بطاقة دخول واحدة فقط
+ assert.ok(!s.includes('admin-box'));assert.ok(!s.includes('دخول المدير'));
+ assert.ok(s.includes('شاشة واحدة للجميع'));assert.ok(s.includes('إعداد مالك المنصة أول مرة'));
  assert.ok(s.includes('onsubmit="event.preventDefault();login()"'));assert.ok(s.includes('onsubmit="event.preventDefault();registerFamily()"'));
- assert.ok(s.includes('الحسابات في التجربة المغلقة محلية في متصفح الجهاز'))});
+ assert.ok(s.includes('الحسابات محلية في متصفح الجهاز'))});
 t('زر خروج مخفي عن الزائر ورئيسية وأيقونة بيت مخفية',()=>{const fs=require('fs');
  const html=fs.readFileSync(__dirname+'/../index.html','utf8'),css=fs.readFileSync(__dirname+'/../assets/app.css','utf8'),
  app=fs.readFileSync(__dirname+'/../assets/app.js','utf8');
@@ -136,13 +138,38 @@ t('بنر وأزرار نسخ في مواضعها فقط',()=>{const app=require
  assert.ok(app.includes('أخذ نسخة احتياطية')&&app.includes('استعادة النسخة')&&app.includes('إعادة ضبط البيانات'));
  assert.ok(app.includes('تحذير استعادة نسخة المنصة')&&app.includes('تحذير إعادة ضبط بيانات عائلتك'))});
 
-t('دخول المالك ورب الأسرة واضح وموحّد',()=>{const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+t('دخول موحّد يعرف نوع المستخدم ويوجهه للوحته',()=>{
+ const db={admin:{email:'owner@example.sa',passHash:'h-admin'},users:[
+  {id:'u-head',familyId:'f1',name:'رب',mobile:'0500000010',email:'head@example.sa',role:'owner',passHash:'h-head'},
+  {id:'u-wife',familyId:'f1',name:'زوجة',mobile:'0500000011',email:'wife@example.sa',role:'wife',passHash:'h-wife'},
+  {id:'u-son',familyId:'f1',name:'ابن',mobile:'0500000012',email:'son@example.sa',role:'son',passHash:'h-son'},
+  {id:'u-daughter',familyId:'f1',name:'ابنة',mobile:'0500000013',email:'daughter@example.sa',role:'daughter',passHash:'h-daughter'}]};
+ let r=C.resolveUnifiedLogin(db,'owner@example.sa','h-admin');
+ assert.equal(r.kind,'admin');assert.equal(r.destination,'members');
+ r=C.resolveUnifiedLogin(db,'0500000010','h-head');
+ assert.equal(r.kind,'user');assert.equal(r.role,'owner');assert.equal(r.destination,'today');
+ assert.equal(C.resolveUnifiedLogin(db,'wife@example.sa','h-wife').role,'wife');
+ assert.equal(C.resolveUnifiedLogin(db,'٠٥٠٠٠٠٠٠١٢','h-son').role,'son');
+ assert.equal(C.resolveUnifiedLogin(db,'daughter@example.sa','h-daughter').role,'daughter');
+ assert.equal(C.resolveUnifiedLogin(db,'head@example.sa','wrong').state,'wrong-password');
+ assert.equal(C.resolveUnifiedLogin(db,'nobody@example.sa','h-head').state,'not-found');
+ assert.equal(C.resolveUnifiedLogin({admin:null,users:[]},'a@b.sa','x').empty,true)});
+t('بيانات واحدة للمالك ورب الأسرة تعرض اختيار اللوحة',()=>{
+ const db={admin:{email:'same@example.sa',passHash:'h-same'},users:[
+  {id:'u-head',familyId:'f1',name:'رب',mobile:'0500000010',email:'same@example.sa',role:'owner',passHash:'h-same'}]};
+ const r=C.resolveUnifiedLogin(db,'same@example.sa','h-same');
+ assert.equal(r.state,'choice');assert.deepEqual(r.choices.map(c=>c.kind),['admin','user']);
+ assert.deepEqual(r.choices.map(c=>c.destination),['members','today']);
+ // كلمة مرور مختلفة لكل حساب: كلمة المرور نفسها تحدد النوع دون اختيار
+ db.users[0].passHash='h-head';
+ assert.equal(C.resolveUnifiedLogin(db,'same@example.sa','h-same').kind,'admin');
+ assert.equal(C.resolveUnifiedLogin(db,'same@example.sa','h-head').role,'owner');
+ const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
  const auth=app.slice(app.indexOf('function renderAuth()'),app.indexOf('async function registerFamily()'));
- assert.ok(auth.includes('من أين أدخل؟ — أنت مالك المنصة ورب أسرة معًا'));
- assert.ok(auth.indexOf('id="admin"')<auth.indexOf('أسئلة سريعة')); // admin card beside register/login, not page bottom
- assert.ok(app.includes("DB.admin.email===ident.toLowerCase()")); // unified login accepts owner
- assert.ok(app.includes('لا يوجد أي حساب على هذا الجهاز بعد'));
- assert.equal(C.normalizeSaudiMobile('٠٥٠٠٠٠٠٠٠١'),'0500000001')});
+ assert.ok(auth.includes('شاشة دخول واحدة — والنظام يعرف نوع المستخدم'));
+ assert.ok(!auth.includes('id="admin"'));assert.ok(!app.includes('adminLogin'));
+ assert.ok(app.includes('resolveUnifiedLogin'));assert.ok(app.includes('دخول كمالك المنصة'));
+ assert.ok(app.includes("adminTab='members'"));assert.ok(app.includes("tab='today'"))});
 // v0.3.7: رب الأسرة كامل الصلاحية وإدخال الزوجة والأبناء ومهام جاهزة بالعمر
 const head={id:'head1',familyId:'f1',name:'حسين الشهيب',mobile:'0500000010',email:'head@example.sa',role:'owner'};
 const wife=C.buildFamilyMember(head,[head],{role:'wife',name:'فاطمة محمد',mobile:'0500000011',email:'wife@example.sa',birthDate:'1990-01-01',tempPassword:'temp1234'},'hash-wife',now);
