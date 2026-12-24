@@ -10,6 +10,7 @@ DB.adBanner=FPCore.normalizeAdBanner(DB.adBanner);
 FPCore.expirePaymentRequests(DB.payments);
 let session=null;try{session=JSON.parse(sessionStorage.getItem('fpc-session')||'null')}catch(e){sessionStorage.removeItem('fpc-session')}
 let tab='today';let adminTab='subs';let checkout={plan:'family',coupon:'',applied:null};
+let lastWhatsApp=null;let taskAssigneeId='';let selectedReadyTaskId='';
 const save=()=>localStorage.setItem(KEY,JSON.stringify(DB));
 async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function confirmBox(text){return new Promise(r=>{$('#modalText').textContent=text;$('#modal').hidden=false;
@@ -18,7 +19,10 @@ const me=()=>session&&session.kind==='user'?DB.users.find(u=>u.id===session.id):
 const myFamily=()=>{const u=me();return u?DB.families.find(f=>f.id===u.familyId):null};
 const moneyFmt=v=>v===null||v===undefined?'--':Number(v).toLocaleString('ar-SA',{minimumFractionDigits:2,maximumFractionDigits:2})+' ر.س';
 const fmt=t=>t?new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{dateStyle:'medium'}).format(t)+' / '+new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{dateStyle:'medium'}).format(t):'--';
-const roleName={owner:'مالك العائلة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
+const roleName=FPCore.FAMILY_ROLES;
+const displayMember=m=>FPCore.displayName(m,DB.users);
+const familyMembers=fid=>DB.users.filter(x=>x.familyId===fid);
+const memberLimit=(f,st)=>FPCore.PLANS[(st&&st.plan)||'family'].members;
 function pwField(id,label,ac='new-password'){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${ac}"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
 
 
@@ -113,9 +117,10 @@ function render(){
  const logoutBtn=$('#logout');
  logoutBtn.hidden=!validSession;
  logoutBtn.style.display=validSession?'':'none';
- $('#who').textContent=u?`${u.name} — ${roleName[u.role]}`:admin?'مدير المنصة — الاشتراكات فقط':'';
+ $('#who').textContent=u?`${displayMember(u)} — ${roleName[u.role]||u.role}`:admin?'مدير المنصة — الاشتراكات فقط':'';
  if(admin)return renderAdmin();
  if(!u)return renderAuth();
+ if(u.mustChangePassword)return renderChangeTempPassword(u);
  const f=myFamily(),st=FPCore.subscriptionState(f);
  const items=FPCore.scoped(DB.items,u);
  const list=(kind)=>items.filter(i=>i.kind===kind);
@@ -130,14 +135,17 @@ function render(){
    <p>الحالة: <b>${st.state==='trial'?'تجربة مجانية':st.state==='active'?'اشتراك فعّال':'منتهية'}</b>
    ${st.plan?`— باقة ${FPCore.PLANS[st.plan].name}`:''} — تنتهي ${fmt(st.endsAt)}</p>
    <p>مهام: ${list('task').length} · مقاضي: ${list('shopping').length} · مواعيد: ${list('appointment').length}</p></div>
-   ${section('task','مهام اليوم')}`;
- if(tab==='tasks')body=section('task','مهام ومشاوير');
+   ${renderTasks(u,f,st,true)}`;
+ if(tab==='tasks')body=renderTasks(u,f,st,false);
  if(tab==='shopping')body=section('shopping','مقاضي وطلبات');
  if(tab==='appointments')body=section('appointment','مواعيد وتذكيرات')+'<p><small>عنوان ووقت فقط؛ لا أرقام هوية ولا وثائق حساسة ولا بيانات صحية مفصلة.</small></p>';
  if(tab==='family')body=renderFamily(u,f,st);
  if(tab==='plans')body=renderPlans(u,f,st);
  $('#app').innerHTML=`<nav>${[['today','اليوم'],['tasks','المهام'],['shopping','المقاضي'],['appointments','المواعيد'],['family','العائلة'],['plans','الباقات']]
    .map(([k,t])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${t}</button>`).join('')}</nav>${body}`;
+ if(document.getElementById('fmRole'))updateMemberNameHint();
+ if(document.getElementById('corrMember'))fillCorrectionForm();
+ if(document.getElementById('contactMember'))fillContactForm();
 }
 function planCards(showAction){
  const taxNote=FPCore.validTaxNumber(DB.pricing.taxNumber)?'شامل الضريبة':'دون ضريبة';
@@ -227,7 +235,7 @@ function renderAuth(){
   <label>رقم الجوال أو البريد</label><input id="loginId" autocomplete="off">
   ${pwField('loginPass','كلمة المرور','current-password')}
   <button class="alt" type="submit">دخول</button><p id="loginMsg"></p></form>
-  <hr><form onsubmit="event.preventDefault();joinInvite()"><h3>انضم بدعوة وليّك</h3><label>رمز الدعوة</label><input id="invCode">
+  <hr><form onsubmit="event.preventDefault();joinInvite()"><h3>انضم بدعوة شريك إدارة أو عضو</h3><p><small>الزوجة والأبناء لا يحتاجون دعوة؛ رب الأسرة يدخل بياناتهم بنفسه من تبويب العائلة ويضع كلمة مؤقتة يرسلها واتساب.</small></p><label>رمز الدعوة</label><input id="invCode">
   <label>اسمك</label><input id="invName"><label>رقم جوالك</label><input id="invMobile" inputmode="tel" placeholder="05xxxxxxxx">
   <label>بريدك</label><input id="invEmail" type="email">
   ${pwField('invPass','كلمة المرور')}
@@ -243,7 +251,7 @@ function renderAuth(){
  <section class="section"><h2>أسئلة سريعة</h2><div class="faq">
   <details><summary>هل التجربة مجانية فعلًا؟</summary><p>نعم، 14 يومًا بلا بطاقة وبلا تحويل تلقائي إلى مدفوع. عند الانتهاء تبقى بياناتك للاطلاع والتصدير الأساسي ويتوقف التعديل حتى الترقية.</p></details>
   <details><summary>هل يرى مدير المنصة بيانات عائلتي؟</summary><p>لا؛ يرى الاشتراكات وطلبات الدفع وعدد الأفراد فقط، ولا يرى المهام أو الطلبات أو الرسائل أو بيانات الأبناء.</p></details>
-  <details><summary>هل فيها تتبع موقع أو مراقبة للأبناء؟</summary><p>لا تتبع موقع ولا مراقبة ولا إعلانات. حساب الابن أو الابنة بدعوة وليّه وموافقته الموثقة فقط.</p></details>
+  <details><summary>هل فيها تتبع موقع أو مراقبة للأبناء؟</summary><p>لا تتبع موقع ولا مراقبة ولا إعلانات. رب الأسرة يدخل بيانات زوجته وأبنائه بنفسه ويضع كلمة مؤقتة لكل فرد يرسلها واتساب، ويغيّرها الفرد عند أول دخول.</p></details>
   <details><summary>كيف أدفع بعد التجربة؟</summary><p>برسم سنوي بحسب الباقة، تحويلًا أو محفظة برقم الجوال، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. ولا بيع ولا قبض قبل الحسم النظامي.</p></details>
  </div></section>
 `;
@@ -282,6 +290,9 @@ async function joinInvite(){
  if(!name||!mobile||!email.includes('@')||pass.length<8)return msg.innerHTML='<span class="err">أكمل الاسم ورقم جوال سعودي صحيح والبريد وكلمة مرور من 8 أحرف.</span>';
  if(DB.users.some(u=>FPCore.normalizeSaudiMobile(u.mobile)===mobile))return msg.innerHTML='<span class="err">رقم الجوال مسجل ولا يمكن تكراره.</span>';
  if(DB.users.some(u=>u.email===email))return msg.innerHTML='<span class="err">هذا البريد مسجل.</span>';
+ const fam=DB.families.find(f=>f.id===inv.familyId),fst=FPCore.subscriptionState(fam);
+ if(!FPCore.planAllows(fst.plan||'family',DB.users.filter(u=>u.familyId===inv.familyId).length+1))
+  return msg.innerHTML='<span class="err">بلغت العائلة حد أفراد باقتها؛ يلزم ترقية الباقة قبل انضمام فرد جديد.</span>';
  const user={id:FPCore.id(),familyId:inv.familyId,name,mobile,email,role:inv.role,passHash:await hash(pass)};
  inv.used=true;DB.users.push(user);save();
  session={kind:'user',id:user.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
@@ -502,21 +513,266 @@ async function cancelPay(id){
  if(!await confirmBox(`إلغاء طلب دفع عائلة «${f.name}»؟ ستُوسم فاتورته ملغاة دون حذف.`))return;
  FPCore.cancelPayment(p,DB.invoices);save();render();
 }
+function whatsappReadyHtml(){
+ if(!lastWhatsApp)return'';
+ return`<div class="card notice"><h3>رسالة واتساب جاهزة — ${esc(lastWhatsApp.title)}</h3>
+ <p><small>انسخها وأرسلها بنفسك واتساب، أو افتح واتساب برقم الفرد. كلمة المرور المؤقتة لا تُحفظ نصيًا في البوابة وتختفي من هنا عند تحديث الصفحة.</small></p>
+ <textarea id="waReadyText" rows="7" readonly>${esc(lastWhatsApp.text)}</textarea>
+ <div class="row-actions"><button type="button" onclick="copyWhatsAppReady()">نسخ رسالة واتساب</button>
+ ${lastWhatsApp.link?`<a class="btn alt" href="${esc(lastWhatsApp.link)}" target="_blank" rel="noopener">فتح واتساب</a>`:''}</div>
+ <p id="waCopyMsg"></p></div>`;
+}
+async function copyWhatsAppReady(){
+ const text=lastWhatsApp?lastWhatsApp.text:'';
+ try{await navigator.clipboard.writeText(text);$('#waCopyMsg').innerHTML='<span class="ok">نُسخت رسالة واتساب؛ الصقها لصاحبها.</span>'}
+ catch(e){const ta=$('#waReadyText');ta.select();document.execCommand('copy');
+  $('#waCopyMsg').innerHTML='<span class="ok">حُددت الرسالة؛ انسخها والصقها لصاحبها.</span>'}
+}
+function renderChangeTempPassword(u){
+ $('#app').innerHTML=`<div class="card"><h2>غيّر كلمة المرور المؤقتة</h2>
+ <p>السلام عليكم ${esc(displayMember(u))}. دخلت بكلمة مؤقتة وضعها رب الأسرة، فيلزم تغييرها الآن إلى كلمة مرور خاصة بك لا يعرفها غيرك.</p>
+ ${pwField('newOwnPass','كلمة المرور الجديدة (8 أحرف فأكثر)')}
+ ${pwField('newOwnPass2','أعد كلمة المرور الجديدة')}
+ <button onclick="changeTempPassword()">حفظ كلمة المرور الجديدة</button><p id="changePassMsg"></p></div>`;
+}
+async function changeTempPassword(){
+ const u=me(),a=$('#newOwnPass').value,b=$('#newOwnPass2').value;
+ if(a.length<8)return $('#changePassMsg').innerHTML='<span class="err">كلمة المرور الجديدة 8 أحرف فأكثر.</span>';
+ if(a!==b)return $('#changePassMsg').innerHTML='<span class="err">كلمتا المرور غير متطابقتين.</span>';
+ if(!await confirmBox('حفظ كلمة مرورك الجديدة؟ ستتوقف الكلمة المؤقتة فورًا.'))return;
+ u.passHash=await hash(a);u.mustChangePassword=false;save();tab='today';render();
+ alert('حُفظت كلمة مرورك الجديدة. مرحبًا بك في بوابة عائلتك.');
+}
+function memberAgeLine(viewer,m){
+ const band=FPCore.isChildRole(m.role)?FPCore.ageBand(m.birthDate):null;
+ const birth=FPCore.canSeeBirthDate(viewer,m)&&m.birthDate
+  ?`تاريخ الميلاد: ${esc(m.birthDate)} · العمر: ${esc(FPCore.formatAge(m.birthDate))}`:'تاريخ الميلاد: --';
+ return`${birth}${band?` · فئة المهام: ${esc(band.label)}`:FPCore.isChildRole(m.role)?' · فئة المهام: -- أدخل تاريخ ميلاده':''}`;
+}
 function renderFamily(u,f,st){
- const members=DB.users.filter(x=>x.familyId===f.id);
- return`<div class="card"><h2>أفراد ${esc(f.name)}</h2><ul>${members.map(m=>`<li>${esc(m.name)} — ${roleName[m.role]}</li>`).join('')}</ul>
- ${FPCore.canManage(u)&&st.canEdit?`<h3>دعوة فرد</h3>
- <label>الدور</label><select id="invRole"><option value="partner">شريك إدارة</option><option value="member">عضو</option><option value="child">ابن/ابنة</option></select>
- <label><input type="checkbox" id="guardian" style="width:auto"> أنا وليّ هذا الابن/الابنة وأوافق على إنشاء حسابه (إلزامي لدور الابن)</label>
- <button onclick="createInvite()">إنشاء رمز دعوة لمرة واحدة</button><p id="invOut"></p>`:''}</div>${u.role==='owner'?backupCard('family'):''}`;
+ const members=familyMembers(f.id),head=FPCore.headHasFullAuthority(u,f.id);
+ const editableMembers=members.filter(m=>['wife','son','daughter'].includes(m.role));
+ const memberOptions=editableMembers.map(m=>`<option value="${m.id}">${esc(displayMember(m))} — ${roleName[m.role]}</option>`).join('');
+ const limit=memberLimit(f,st);
+ let body=`<div class="card"><h2>أفراد ${esc(f.name)}</h2>
+ ${head?'<p class="notice"><b>أنت رب الأسرة ولك كامل الصلاحية على عائلتك:</b> إدخال بيانات الزوجة والأبناء وتصحيحها، تكليف المهام الجاهزة والخاصة واعتمادها، النسخة الاحتياطية والاستعادة وإعادة الضبط، وطلب الاشتراك. لا صلاحية لك على عائلة أخرى.</p>':''}
+ <p>الأفراد: ${members.length} من ${limit} بحسب الباقة الحالية.</p>
+ <ul>${members.map(m=>`<li><b>${esc(displayMember(m))}</b> — ${roleName[m.role]||esc(m.role)}<br>
+ <small>${memberAgeLine(u,m)}${FPCore.isParent(u)||m.id===u.id?` · الجوال: ${esc(m.mobile||'--')} · البريد: ${esc(m.email||'--')}`:''}${m.mustChangePassword?' · بانتظار تغيير كلمة المرور المؤقتة':''}</small></li>`).join('')}</ul></div>
+ ${whatsappReadyHtml()}`;
+ if(head&&st.canEdit){
+  body+=`<div class="card"><h2>إدخال بيانات الزوجة والأبناء</h2>
+  <p>أنت كرب أسرة تدخل بيانات كل فرد بنفسك وتضع كلمة مرور مؤقتة ترسلها له واتساب؛ عند أول دخول يُلزم بتغييرها. لا دعوة ولا تسجيل ذاتي للزوجة والأبناء حتى لا تتكرر الأحداث.</p>
+  <ol><li>للزوجة: اختر «الزوجة» وأدخل <b>اسمها الكامل</b> كما هو؛ لن يُلحق باسمك لأن نسبها يختلف.</li>
+  <li>للابن أو الابنة: أدخل <b>الاسم الأول فقط</b>، وسيكمل النظام الاسم الكامل ملحقًا باسمك كرب أسرة.</li>
+  <li>رقم الجوال والبريد لا يتكرران لأنهما من بيانات الدخول، وتاريخ ميلاد الأبناء لازم لتصنيف مهامهم الجاهزة بحسب العمر.</li></ol>
+  <label>الدور</label><select id="fmRole" onchange="updateMemberNameHint()">
+   <option value="wife">الزوجة — شريكة إدارة البيت</option><option value="son">الابن</option><option value="daughter">الابنة</option></select>
+  <label><span id="fmNameLabel">اسم الزوجة الكامل</span></label>
+  <input id="fmName" autocomplete="off" oninput="updateMemberNameHint()"><p id="fmNamePreview"><small></small></p>
+  <label>رقم الجوال (بيانات دخول، لا يتكرر)</label><input id="fmMobile" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off">
+  <label>البريد الإلكتروني (لا يتكرر)</label><input id="fmEmail" type="email" autocomplete="off">
+  <label>تاريخ الميلاد</label><input id="fmBirth" type="date" max="${FPCore.todayRiyadh()}">
+  ${pwField('fmTempPass','كلمة المرور المؤقتة (8 أحرف فأكثر)')}
+  <button onclick="createFamilyMember()">إنشاء حساب الفرد</button><p id="fmMsg"></p></div>`;
+  if(editableMembers.length){
+   body+=`<div class="card"><h2>تصحيح بيانات فرد — رب الأسرة</h2>
+   <p>صحح اسم زوجتك الكامل أو الاسم الأول لأبنائك وتاريخ ميلادهم؛ يعاد حساب العمر وفئة المهام الجاهزة فورًا.</p>
+   <label>الفرد</label><select id="corrMember" onchange="fillCorrectionForm()">${memberOptions}</select>
+   <label><span id="corrNameLabel">الاسم</span></label><input id="corrName" autocomplete="off" oninput="updateCorrectionHint()">
+   <p id="corrPreview"><small></small></p>
+   <label>تاريخ الميلاد</label><input id="corrBirth" type="date" max="${FPCore.todayRiyadh()}">
+   <button onclick="correctFamilyMember()">حفظ تصحيح الاسم وتاريخ الميلاد</button><p id="corrMsg"></p>
+   <hr><h3>تحديث جوال وبريد فرد</h3>
+   <label>الفرد</label><select id="contactMember" onchange="fillContactForm()">${memberOptions}</select>
+   <label>رقم الجوال</label><input id="contactMobile" inputmode="tel" placeholder="05xxxxxxxx">
+   <label>البريد الإلكتروني</label><input id="contactEmail" type="email">
+   <button class="alt" onclick="updateFamilyMemberContact()">حفظ تحديث الجوال والبريد</button><p id="contactMsg"></p>
+   <hr><h3>إعادة تعيين كلمة مرور فرد</h3>
+   <p>تتوقف كلمته الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول، ثم يغيّرها بنفسه.</p>
+   <label>الفرد</label><select id="resetMember">${memberOptions}</select>
+   ${pwField('resetTempPass','كلمة المرور المؤقتة الجديدة (8 أحرف فأكثر)')}
+   <button class="warn" onclick="resetFamilyMemberPassword()">إعادة تعيين وإعداد رسالة واتساب</button><p id="resetMsg"></p></div>`;
+  }
+  body+=`<div class="card"><h2>دعوة شريك إدارة أو عضو فقط</h2>
+  <p>الزوجة والأبناء يدخل رب الأسرة بياناتهم أعلاه؛ الدعوة هنا لشريك إدارة أو عضو آخر فقط.</p>
+  <label>الدور</label><select id="invRole"><option value="partner">شريك إدارة</option><option value="member">عضو</option></select>
+  <button onclick="createInvite()">إنشاء رمز دعوة لمرة واحدة</button><p id="invOut"></p></div>`;
+ }else if(!st.canEdit){
+  body+='<div class="card"><p class="err">انتهت التجربة: الاطلاع متاح، وإدخال الأفراد وتعديل بياناتهم موقوف حتى الترقية.</p></div>';
+ }
+ if(head)body+=backupCard('family');
+ return body;
+}
+function memberNameHint(role,entered){
+ const name=FPCore.normalizeName(entered),u=me();
+ if(role==='wife')return name?'سيظهر اسمها كما أدخلته: '+name:'أدخل اسمها الكامل كما هو؛ لن يُلحق باسمك لأن نسبها يختلف.';
+ const full=FPCore.memberNameForRole(role,name||(role==='son'?'اسم الابن':'اسم الابنة'),DB.users,u.familyId);
+ return'أدخل الاسم الأول فقط، وسيظهر الاسم الكامل: '+full;
+}
+function updateMemberNameHint(){
+ const role=$('#fmRole').value;
+ $('#fmNameLabel').textContent=role==='wife'?'اسم الزوجة الكامل':role==='son'?'الاسم الأول للابن فقط':'الاسم الأول للابنة فقط';
+ $('#fmNamePreview').innerHTML='<small>'+esc(memberNameHint(role,$('#fmName').value))+'</small>';
+}
+async function createFamilyMember(){
+ const u=me(),f=myFamily(),st=FPCore.subscriptionState(f);
+ const x={role:$('#fmRole').value,name:$('#fmName').value,mobile:$('#fmMobile').value,
+  email:$('#fmEmail').value,birthDate:$('#fmBirth').value,tempPassword:$('#fmTempPass').value};
+ const err=FPCore.validateFamilyMemberInput(u,DB.users,x,{memberLimit:memberLimit(f,st)});
+ if(err)return $('#fmMsg').innerHTML=`<span class="err">${esc(err)}</span>`;
+ const fullName=FPCore.memberNameForRole(x.role,x.name,DB.users,u.familyId);
+ if(!await confirmBox(`إنشاء حساب ${roleName[x.role]} «${fullName}» بجوال ${FPCore.normalizeSaudiMobile(x.mobile)} وبريد ${FPCore.clean(x.email).toLowerCase()}؟ ستلزمه كلمة المرور المؤقتة عند أول دخول ثم يغيّرها.`))return;
+ try{
+  const member=FPCore.buildFamilyMember(u,DB.users,x,await hash(x.tempPassword));
+  DB.users.push(member);save();
+  const text=FPCore.memberWhatsappMessage(member,x.tempPassword,location.origin+location.pathname,DB.users);
+  lastWhatsApp={title:'حساب '+displayMember(member),text,link:FPCore.whatsappLink(member,text)};
+  tab='family';render();
+  alert('أُنشئ حساب '+displayMember(member)+'. انسخ رسالة واتساب الجاهزة وأرسلها له بنفسك.');
+ }catch(e){$('#fmMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
+}
+function selectedEditableMember(selectId){
+ return DB.users.find(x=>x.id===(document.getElementById(selectId)||{}).value);
+}
+function fillCorrectionForm(){
+ const m=selectedEditableMember('corrMember');if(!m)return;
+ $('#corrNameLabel').textContent=m.role==='wife'?'اسم الزوجة الكامل':m.role==='son'?'الاسم الأول للابن فقط':'الاسم الأول للابنة فقط';
+ $('#corrName').value=FPCore.isChildRole(m.role)?FPCore.childFirstName(m):FPCore.normalizeName(m.name);
+ $('#corrBirth').value=m.birthDate||'';updateCorrectionHint();
+}
+function updateCorrectionHint(){
+ const m=selectedEditableMember('corrMember');if(!m)return;
+ $('#corrPreview').innerHTML='<small>'+esc(memberNameHint(m.role,$('#corrName').value))+'</small>';
+}
+async function correctFamilyMember(){
+ const u=me(),m=selectedEditableMember('corrMember');
+ if(!m)return $('#corrMsg').innerHTML='<span class="err">أضف زوجتك أو أحد أبنائك أولًا.</span>';
+ const entered=$('#corrName').value,birth=$('#corrBirth').value,oldName=displayMember(m);
+ const newName=FPCore.memberNameForRole(m.role,entered,DB.users,u.familyId);
+ if(!await confirmBox(`تصحيح اسم وتاريخ ميلاد «${oldName}» إلى «${newName}» وتاريخ ${birth||'--'}؟ يعاد حساب العمر وفئة المهام فورًا، ولا يتغير الجوال أو البريد أو كلمة المرور.`))return;
+ try{FPCore.applyMemberCorrection(u,DB.users,m.id,entered,birth);save();render();
+  alert('صُحح اسم وتاريخ ميلاد '+displayMember(m)+'.');
+ }catch(e){$('#corrMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
+}
+function fillContactForm(){
+ const m=selectedEditableMember('contactMember');if(!m)return;
+ $('#contactMobile').value=m.mobile||'';$('#contactEmail').value=m.email||'';
+}
+async function updateFamilyMemberContact(){
+ const u=me(),m=selectedEditableMember('contactMember');
+ if(!m)return $('#contactMsg').innerHTML='<span class="err">أضف فردًا أولًا.</span>';
+ if(!await confirmBox(`تحديث جوال وبريد «${displayMember(m)}»؟ سيكون دخوله بهما بعد الحفظ.`))return;
+ try{FPCore.applyMemberContactUpdate(u,DB.users,m.id,$('#contactMobile').value,$('#contactEmail').value);
+  save();render();alert('حُدّث جوال وبريد '+displayMember(m)+'.');
+ }catch(e){$('#contactMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
+}
+async function resetFamilyMemberPassword(){
+ const m=selectedEditableMember('resetMember'),temp=$('#resetTempPass').value;
+ if(!m)return $('#resetMsg').innerHTML='<span class="err">أضف فردًا أولًا.</span>';
+ if(temp.length<8)return $('#resetMsg').innerHTML='<span class="err">كلمة المرور المؤقتة 8 أحرف فأكثر.</span>';
+ if(!await confirmBox(`إعادة تعيين كلمة مرور «${displayMember(m)}»؟ ستتوقف كلمته الحالية فورًا وتلزمه المؤقتة الجديدة عند الدخول ثم يغيّرها.`))return;
+ m.passHash=await hash(temp);m.mustChangePassword=true;save();
+ const text=FPCore.memberWhatsappMessage(m,temp,location.origin+location.pathname,DB.users);
+ lastWhatsApp={title:'كلمة مؤقتة لـ'+displayMember(m),text,link:FPCore.whatsappLink(m,text)};
+ render();alert('أُعيد تعيين كلمة مرور '+displayMember(m)+'. انسخ رسالة واتساب وأرسلها له.');
 }
 function createInvite(){
- const u=me(),role=$('#invRole').value,consent=$('#guardian').checked;
- const err=FPCore.validateInvite(role,consent);
- if(err)return $('#invOut').innerHTML=`<span class="err">${err}</span>`;
+ const u=me(),role=$('#invRole').value;
+ const err=FPCore.validateInvite(role,false);
+ if(err)return $('#invOut').innerHTML=`<span class="err">${esc(err)}</span>`;
  const code=Math.random().toString(36).slice(2,8).toUpperCase();
- DB.invites.push({code,familyId:u.familyId,role,guardianConsent:consent,used:false,expiresAt:Date.now()+7*FPCore.DAY});
+ DB.invites.push({code,familyId:u.familyId,role,guardianConsent:false,used:false,expiresAt:Date.now()+7*FPCore.DAY});
  save();$('#invOut').innerHTML=`<span class="ok">رمز الدعوة: <b>${code}</b> — لمرة واحدة وينتهي بعد 7 أيام.</span>`;
+}
+function renderTasks(u,f,st,compact){
+ const members=familyMembers(f.id);
+ const tasks=DB.items.filter(i=>i.kind==='task'&&FPCore.canViewTask(u,i));
+ const archived=DB.items.filter(i=>i.kind==='task'&&i.familyId===f.id&&i.archived&&(FPCore.isParent(u)||i.assigneeId===u.id));
+ const children=members.filter(m=>FPCore.isChildRole(m.role));
+ const month=FPCore.todayRiyadh().slice(0,7);
+ const row=t=>{
+  const assignee=members.find(m=>m.id===t.assigneeId),creator=members.find(m=>m.id===t.createdBy);
+  const band=assignee&&FPCore.isChildRole(assignee.role)?FPCore.ageBand(assignee.birthDate):null;
+  const status=FPCore.taskStatus(t);
+  return`<li><b>${esc(t.title)}</b> <span class="badge">${FPCore.TASK_STATUSES[status]}</span>
+  ${t.readyTemplateId?'<span class="badge">مهمة جاهزة من النظام</span>':''}<br>
+  <small>المسؤول: ${assignee?esc(displayMember(assignee)):'--'}${band?' · فئة العمر: '+esc(band.label):''}
+  · الموعد: ${esc(t.dueDate||t.when||'--')}${t.points!==null&&t.points!==undefined?' · النقاط عند الاعتماد: '+esc(t.points):''}
+  ${creator?' · كلّفها: '+esc(displayMember(creator)):''}${t.note?' · ملاحظة: '+esc(t.note):''}</small>
+  ${st.canEdit&&FPCore.canClaimTask(u,t)?`<button onclick="taskAction('${t.id}','claim')">أكّد إنجازها</button>`:''}
+  ${st.canEdit&&FPCore.canApproveTask(u,t)?`<button onclick="taskAction('${t.id}','approve')">اعتماد الإنجاز والنقاط</button>
+   <button class="warn" onclick="taskAction('${t.id}','return')">إعادتها للإكمال</button>`:''}
+  ${st.canEdit&&(FPCore.headHasFullAuthority(u,f.id)||FPCore.isParent(u)||t.createdBy===u.id)?`<button class="ghost" onclick="taskAction('${t.id}','archive')">أرشفة</button>`:''}
+  </li>`;
+ };
+ let body=`<div class="card"><h2>${compact?'مهام اليوم':'مهام الأبناء والمشاوير'}</h2>
+ ${FPCore.headHasFullAuthority(u,f.id)?'<p class="notice">أنت رب الأسرة ولك كامل الصلاحية: اختر مهمة جاهزة بحسب عمر الفرد أو أضف مهمة خاصة، واعتمد إنجازها ونقاطها.</p>':''}
+ ${tasks.length?`<ul>${tasks.map(row).join('')}</ul>`:'<p class="empty">لا مهام بعد — --</p>'}
+ ${st.canEdit?'':'<p class="err">انتهت التجربة: الاطلاع متاح، وتكليف المهام وتعديلها موقوف حتى الترقية.</p>'}</div>
+ ${whatsappReadyHtml()}`;
+ if(compact||!st.canEdit)return body;
+ if(FPCore.isParent(u)){
+  if(!members.some(m=>m.id===taskAssigneeId))taskAssigneeId=(children[0]||members.find(m=>m.id!==u.id)||u).id;
+  const assignee=members.find(m=>m.id===taskAssigneeId)||u;
+  const ready=FPCore.readyTasksFor(assignee);
+  const band=FPCore.isChildRole(assignee.role)?FPCore.ageBand(assignee.birthDate):null;
+  if(selectedReadyTaskId&&!ready.some(x=>x.id===selectedReadyTaskId))selectedReadyTaskId='';
+  const selected=ready.find(x=>x.id===selectedReadyTaskId);
+  body+=`<div class="card"><h2>تكليف مهمة لفرد</h2>
+  <p>اختر الفرد أولًا؛ إن كان ابنًا أو ابنة ظهرت <b>المهام الجاهزة من النظام مصنفة بحسب عمره</b>، ويمكنك بدلًا منها كتابة مهمة خاصة له.</p>
+  <label>المسؤول عن المهمة</label>
+  <select id="taskAssignee" onchange="taskAssigneeId=this.value;selectedReadyTaskId='';render()">
+  ${members.map(m=>`<option value="${m.id}" ${m.id===assignee.id?'selected':''}>${esc(displayMember(m))} — ${roleName[m.role]||esc(m.role)}${FPCore.isChildRole(m.role)?' · '+(FPCore.ageBand(m.birthDate)?esc(FPCore.ageBand(m.birthDate).label):'تاريخ الميلاد --'):''}</option>`).join('')}</select>
+  ${FPCore.isChildRole(assignee.role)?(band?`<h3>مهام جاهزة لعمر ${esc(displayMember(assignee))} — ${esc(band.label)}</h3>
+   ${ready.map(x=>`<label class="acc-choice"><input type="radio" name="readyTask" value="${x.id}" ${selectedReadyTaskId===x.id?'checked':''}
+    onchange="selectedReadyTaskId=this.value;document.getElementById('taskPoints').value='${x.points}';document.getElementById('taskCustom').value=''" style="width:auto">
+    <span><b>${esc(x.title)}</b> · ${x.points} نقطة مقترحة</span></label>`).join('')}`
+   :'<p class="err">لا مهام جاهزة بعد لهذا الابن أو الابنة لأن تاريخ ميلاده غير مدخل؛ يدخله رب الأسرة من تبويب العائلة لتصنيف عمره.</p>'):''}
+  <label>أو مهمة خاصة تضيفها لهذا الفرد</label>
+  <input id="taskCustom" placeholder="مثال: مراجعة درس الرياضيات" oninput="if(this.value){selectedReadyTaskId='';document.querySelectorAll('input[name=readyTask]').forEach(x=>x.checked=false)}">
+  <label>الموعد</label><input id="taskDue" type="date" value="${FPCore.todayRiyadh()}">
+  <label>النقاط عند اعتماد الإنجاز${FPCore.isChildRole(assignee.role)?'':' (للأبناء فقط)'}</label>
+  <input id="taskPoints" type="number" min="0" step="1" value="${selected?selected.points:(band?band.suggestedPoints:'')}" ${FPCore.isChildRole(assignee.role)?'':'disabled'}>
+  <label>ملاحظة (اختيارية)</label><textarea id="taskNote" rows="2"></textarea>
+  <button onclick="assignTaskToMember()">تكليف ${esc(displayMember(assignee))} بالمهمة</button><p id="taskMsg"></p></div>`;
+ }else{
+  body+='<div class="card"><p>مهامك المسندة إليك أعلاه؛ بعد تنفيذها اضغط «أكّد إنجازها»، ولا تحتسب نقاطها إلا باعتماد رب الأسرة أو الأم.</p></div>';
+ }
+ if(children.length){
+  body+=`<div class="card"><h2>نقاط الأبناء هذا الشهر</h2><ul>
+  ${children.map(m=>`<li><b>${esc(displayMember(m))}</b> — ${FPCore.taskPointsInMonth(DB.items,m.id,month)} نقطة معتمدة
+   ${FPCore.ageBand(m.birthDate)?' · '+esc(FPCore.ageBand(m.birthDate).label):''}</li>`).join('')}</ul>
+  <p><small>النقاط لا تحتسب بتأكيد الابن وحده؛ تحتسب بعد اعتماد رب الأسرة أو الأم.</small></p></div>`;
+ }
+ if(archived.length){
+  body+=`<div class="card"><h2>مهام مؤرشفة</h2><ul>${archived.map(t=>`<li>${esc(t.title)}
+  ${st.canEdit&&FPCore.isParent(u)?`<button class="ghost" onclick="taskAction('${t.id}','restore')">استعادة</button>`:''}</li>`).join('')}</ul></div>`;
+ }
+ return body;
+}
+async function assignTaskToMember(){
+ const u=me(),assignee=DB.users.find(x=>x.id===$('#taskAssignee').value);
+ const custom=FPCore.clean($('#taskCustom').value);
+ const x={templateId:custom?'':selectedReadyTaskId,title:custom,dueDate:$('#taskDue').value,
+  points:$('#taskPoints').value,note:$('#taskNote').value};
+ let task;
+ try{task=FPCore.buildAssignedTask(u,assignee,x,DB.users)}
+ catch(e){return $('#taskMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
+ if(!await confirmBox(`تكليف ${displayMember(assignee)} بمهمة «${task.title}» وموعدها ${task.dueDate||'--'}${task.points!==null?' ونقاطها عند الاعتماد '+task.points:''}؟`))return;
+ DB.items.push(task);save();
+ const text=FPCore.taskWhatsappMessage(task,assignee,u,location.origin+location.pathname,DB.users);
+ lastWhatsApp={title:'مهمة '+displayMember(assignee),text,link:FPCore.whatsappLink(assignee,text)};
+ selectedReadyTaskId='';tab='tasks';render();
+ alert('كُلّف '+displayMember(assignee)+' بالمهمة. انسخ رسالة واتساب الجاهزة وأرسلها له بنفسك إن أردت تنبيهه.');
+}
+async function taskAction(id,action){
+ const u=me(),task=DB.items.find(x=>x.id===id);
+ if(!task)return;
+ const labels={claim:'تأكيد إنجاز',approve:'اعتماد إنجاز ونقاط',return:'إعادة للإكمال',archive:'أرشفة',restore:'استعادة'};
+ if(!await confirmBox(`${labels[action]} مهمة «${task.title}»؟`))return;
+ try{FPCore.transitionTask(u,task,action);save();render()}
+ catch(e){alert(e.message)}
 }
 function renderPlans(u,f,st){
  const price=FPCore.annualPrice(DB.pricing,checkout.plan);
@@ -580,6 +836,7 @@ async function cancelRenew(){
  FPCore.cancelRenewal(myFamily());save();render();
 }
 function addItem(kind){
+ if(kind==='task'){tab='tasks';render();return}
  const u=me(),title=FPCore.clean($('#new-'+kind).value);
  if(!title)return;
  if(kind==='shopping'&&DB.items.some(i=>i.familyId===u.familyId&&i.kind===kind&&!i.archived&&i.title===title))
@@ -589,6 +846,7 @@ function addItem(kind){
 }
 async function archiveItem(id){
  const i=DB.items.find(x=>x.id===id);
+ if(i&&i.kind==='task')return taskAction(id,'archive');
  if(!await confirmBox(`أرشفة «${i.title}»؟ يمكن استعادتها لاحقًا.`))return;
  i.archived=true;save();render();
 }

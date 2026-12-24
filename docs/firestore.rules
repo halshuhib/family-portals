@@ -72,14 +72,16 @@ service cloud.firestore {
       // إنشاء العائلة: مالكها هو المنشئ، وتجربة 14 يومًا بلا بطاقة.
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
       allow read: if memberOf(familyId);
-      allow update: if manages(familyId);
+      allow update: if owns(familyId); // رب الأسرة كامل الصلاحية على عائلته
       allow delete: if false;
 
       match /members/{uid} {
         allow read: if memberOf(familyId);
-        // الدعوة بيد المالك/الشريك؛ حساب الابن يشترط موافقة ولي موثقة.
-        allow create: if manages(familyId)
-          && (request.resource.data.role != 'child'
+        // رب الأسرة وحده يدخل بيانات الزوجة والأبناء ويصححها؛ لا دعوة لهم حتى لا يتكرر الحدث.
+        // حساب الابن أو الابنة بموافقة ولي موثقة، وكلمة مؤقتة يغيّرها عند أول دخول.
+        allow create: if owns(familyId)
+          && request.resource.data.role in ['wife', 'son', 'daughter', 'partner', 'member', 'child']
+          && (!(request.resource.data.role in ['son', 'daughter', 'child'])
               || request.resource.data.guardianConsent == true);
         allow update: if owns(familyId);
         allow delete: if false;

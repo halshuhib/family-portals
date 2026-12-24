@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.6'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.7'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -132,7 +132,7 @@ t('بنر وأزرار نسخ في مواضعها فقط',()=>{const app=require
  const family=app.slice(app.indexOf('function renderFamily('),app.indexOf('function createInvite()'));
  assert.ok(auth.includes('${adBannerHtml()}'));assert.ok(!family.includes('adBannerHtml()'));
  assert.ok(app.includes("['banner','البنر الإعلاني']"));assert.ok(app.includes("backupCard('platform')"));
- assert.ok(family.includes("u.role==='owner'?backupCard('family')"));
+ assert.ok(family.includes("if(head)body+=backupCard('family')"));
  assert.ok(app.includes('أخذ نسخة احتياطية')&&app.includes('استعادة النسخة')&&app.includes('إعادة ضبط البيانات'));
  assert.ok(app.includes('تحذير استعادة نسخة المنصة')&&app.includes('تحذير إعادة ضبط بيانات عائلتك'))});
 
@@ -143,4 +143,80 @@ t('دخول المالك ورب الأسرة واضح وموحّد',()=>{const a
  assert.ok(app.includes("DB.admin.email===ident.toLowerCase()")); // unified login accepts owner
  assert.ok(app.includes('لا يوجد أي حساب على هذا الجهاز بعد'));
  assert.equal(C.normalizeSaudiMobile('٠٥٠٠٠٠٠٠٠١'),'0500000001')});
+// v0.3.7: رب الأسرة كامل الصلاحية وإدخال الزوجة والأبناء ومهام جاهزة بالعمر
+const head={id:'head1',familyId:'f1',name:'حسين الشهيب',mobile:'0500000010',email:'head@example.sa',role:'owner'};
+const wife=C.buildFamilyMember(head,[head],{role:'wife',name:'فاطمة محمد',mobile:'0500000011',email:'wife@example.sa',birthDate:'1990-01-01',tempPassword:'temp1234'},'hash-wife',now);
+const son=C.buildFamilyMember(head,[head,wife],{role:'son',name:'عبدالله',mobile:'0500000012',email:'son@example.sa',birthDate:'2015-06-01',tempPassword:'temp1234'},'hash-son',now);
+const daughter=C.buildFamilyMember(head,[head,wife,son],{role:'daughter',name:'سارة',mobile:'0500000013',email:'daughter@example.sa',birthDate:'2020-06-01',tempPassword:'temp1234'},'hash-daughter',now);
+const famUsers=[head,wife,son,daughter];
+t('رب الأسرة كامل الصلاحية على عائلته فقط',()=>{
+ assert.equal(C.headHasFullAuthority(head,'f1'),true);assert.equal(C.headHasFullAuthority(head,'f2'),false);
+ assert.equal(C.headHasFullAuthority(wife,'f1'),false);assert.equal(C.canManage(wife),true);
+ assert.equal(C.FAMILY_ROLES.owner,'رب الأسرة — كامل الصلاحية')});
+t('الزوجة باسمها الكامل والأبناء بالاسم الأول يكمل باسم رب الأسرة',()=>{
+ assert.equal(wife.name,'فاطمة محمد');assert.equal('firstName' in wife,false);
+ assert.equal(son.firstName,'عبدالله');assert.equal(C.displayName(son,famUsers),'عبدالله حسين الشهيب');
+ assert.equal(C.displayName(daughter,famUsers),'سارة حسين الشهيب');
+ assert.ok(C.validateMemberName('son','عبدالله حسين'));
+ assert.equal(wife.mustChangePassword,true);assert.equal(son.guardianConsent,true)});
+t('إدخال الأفراد بيد رب الأسرة ومنع تكرار الجوال والبريد وحد الباقة',()=>{
+ const x={role:'son',name:'خالد',mobile:'0500000014',email:'k@example.sa',birthDate:'2018-01-01',tempPassword:'temp1234'};
+ assert.ok(C.validateFamilyMemberInput(wife,famUsers,x));
+ assert.ok(C.validateFamilyMemberInput(head,famUsers,{...x,mobile:son.mobile}));
+ assert.ok(C.validateFamilyMemberInput(head,famUsers,{...x,email:wife.email}));
+ assert.ok(C.validateFamilyMemberInput(head,famUsers,{...x,birthDate:''}));
+ assert.ok(C.validateFamilyMemberInput(head,famUsers,x,{memberLimit:4}));
+ assert.equal(C.validateFamilyMemberInput(head,famUsers,x,{memberLimit:10}),null);
+ assert.ok(C.validateFamilyMemberInput(head,famUsers,{role:'wife',name:'زوجة ثانية',mobile:'0500000015',email:'w2@example.sa',tempPassword:'temp1234'}));
+ assert.ok(C.validateInvite('son',true));assert.ok(C.validateInvite('wife',true))});
+t('تصحيح رب الأسرة الاسم وتاريخ الميلاد يعيد فئة العمر',()=>{
+ const users=JSON.parse(JSON.stringify(famUsers));
+ C.applyMemberCorrection(head,users,son.id,'عبدالرحمن','2012-06-01','2026-12-24');
+ const fixed=users.find(u=>u.id===son.id);
+ assert.equal(C.displayName(fixed,users),'عبدالرحمن حسين الشهيب');
+ assert.equal(C.ageBand(fixed.birthDate,'2026-12-24').id,'13to15');
+ assert.throws(()=>C.applyMemberCorrection(wife,users,son.id,'عبدالله','2015-06-01','2026-12-24'));
+ C.applyMemberContactUpdate(head,users,daughter.id,'0500000099','sara2@example.sa');
+ assert.equal(users.find(u=>u.id===daughter.id).mobile,'0500000099')});
+t('رسالة واتساب الحساب بالكلمة المؤقتة ورابطها',()=>{
+ const msg=C.memberWhatsappMessage(son,'temp1234','https://example.sa/family-portals/',famUsers);
+ assert.ok(msg.includes('عبدالله حسين الشهيب'));assert.ok(msg.includes('temp1234'));assert.ok(msg.includes('تغييرها'));
+ assert.ok(C.whatsappLink(son,msg).startsWith('https://wa.me/966500000012?text='))});
+t('مهام جاهزة مصنفة بالعمر لكل فئة',()=>{
+ assert.deepEqual(Object.keys(C.READY_TASKS),['under6','6to9','10to12','13to15','16plus']);
+ for(const band of C.AGE_BANDS)assert.ok(C.READY_TASKS[band.id].length>=4);
+ assert.equal(C.ageBand(son.birthDate,'2026-12-24').id,'10to12');
+ const ready=C.readyTasksFor(son,'2026-12-24');
+ assert.equal(ready.length,4);assert.ok(ready.every(x=>x.bandId==='10to12'&&x.points===15));
+ assert.equal(C.readyTasksFor({...son,birthDate:''},'2026-12-24').length,0)});
+t('إسناد مهمة جاهزة أو خاصة لفرد ورفض فئة عمر أخرى',()=>{
+ const ready=C.readyTasksFor(son,'2026-12-24')[0];
+ const task=C.buildAssignedTask(head,son,{templateId:ready.id,dueDate:'2026-12-25',todayStr:'2026-12-24'},famUsers,now);
+ assert.equal(task.title,ready.title);assert.equal(task.assigneeId,son.id);assert.equal(task.points,15);
+ assert.equal(task.ageBand,'10to12');assert.equal(task.status,'new');
+ const custom=C.buildAssignedTask(wife,daughter,{title:'مراجعة الحروف',dueDate:'2026-12-25',points:7,todayStr:'2026-12-24'},famUsers,now);
+ assert.equal(custom.title,'مراجعة الحروف');assert.equal(custom.points,7);
+ assert.throws(()=>C.buildAssignedTask(head,son,{templateId:'16plus-1',dueDate:'2026-12-25',todayStr:'2026-12-24'},famUsers,now));
+ assert.throws(()=>C.buildAssignedTask(son,daughter,{title:'مهمة',dueDate:'2026-12-25'},famUsers,now))});
+t('دورة المهمة تأكيد ثم اعتماد ونقاط الشهر',()=>{
+ const ready=C.readyTasksFor(son,'2026-12-24')[0];
+ const task=C.buildAssignedTask(head,son,{templateId:ready.id,dueDate:'2026-12-25',todayStr:'2026-12-24'},famUsers,now);
+ assert.equal(C.canViewTask(daughter,task),false);assert.equal(C.canViewTask(head,task),true);
+ assert.throws(()=>C.transitionTask(head,task,'approve','2026-12-25'));
+ C.transitionTask(son,task,'claim','2026-12-25');assert.equal(task.status,'claimed');
+ assert.throws(()=>C.transitionTask(son,task,'approve','2026-12-25'));
+ C.transitionTask(wife,task,'approve','2026-12-25');assert.equal(task.status,'approved');
+ assert.equal(C.taskPointsInMonth([task],son.id,'2026-12'),15);
+ const msg=C.taskWhatsappMessage(task,son,head,'https://example.sa/',famUsers);
+ assert.ok(msg.includes(task.title));assert.ok(msg.includes('النقاط عند اعتماد الإنجاز: 15'))});
+t('واجهة إدخال الأفراد والمهام الجاهزة وتغيير الكلمة المؤقتة',()=>{
+ const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ const family=app.slice(app.indexOf('function renderFamily('),app.indexOf('function renderPlans('));
+ assert.ok(family.includes('إدخال بيانات الزوجة والأبناء'));assert.ok(family.includes('اسم الزوجة الكامل'));
+ assert.ok(family.includes('الاسم الأول للابن فقط'));assert.ok(family.includes('كلمة المرور المؤقتة'));
+ assert.ok(app.includes('رسالة واتساب جاهزة'));assert.ok(!family.includes('<option value="child">ابن/ابنة</option>'));
+ assert.ok(app.includes('مهام جاهزة لعمر'));assert.ok(app.includes('أو مهمة خاصة تضيفها لهذا الفرد'));
+ assert.ok(app.includes('تكليف'));assert.ok(app.includes('غيّر كلمة المرور المؤقتة'));
+ assert.ok(app.includes('رب الأسرة ولك كامل الصلاحية'))});
+
 console.log(`\n${n}/${n} ناجحة`);

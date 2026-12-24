@@ -3,9 +3,10 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.6';
+ const VERSION='0.3.7';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
- const ROLES=['owner','partner','member','child'];
+ const ROLES=['owner','wife','son','daughter','partner','member','child'];
+ const FAMILY_ROLES={owner:'رب الأسرة — كامل الصلاحية',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
  const DAY=86400000;
  const id=()=>'id-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9);
  const clean=s=>String(s||'').trim();
@@ -18,9 +19,14 @@ const FPCore=(()=>{
    return{state:'expired',canEdit:false,plan:null,endsAt:family.trialEndsAt};
  }
  function canAccessFamily(user,familyId){return !!user&&user.familyId===familyId&&ROLES.includes(user.role)}
- function canManage(user){return !!user&&(user.role==='owner'||user.role==='partner')}
+ function isHead(user){return !!user&&user.role==='owner'}
+ function isParent(user){return !!user&&['owner','wife','partner'].includes(user.role)}
+ function isChildRole(role){return ['son','daughter','child'].includes(role)}
+ function canManage(user){return isParent(user)}
+ // رب الأسرة كامل الصلاحية على عائلته وحدها؛ لا صلاحية له على عائلة أخرى أو المنصة
+ function headHasFullAuthority(user,familyId){return isHead(user)&&user.familyId===familyId}
  function validateInvite(role,guardianConsent){
-   if(!ROLES.includes(role)||role==='owner')return'دور الدعوة غير صالح';
+   if(!['partner','member','child'].includes(role))return'الزوجة والأبناء يدخل رب الأسرة بياناتهم بنفسه، والدعوة لشريك إدارة أو عضو فقط';
    if(role==='child'&&!guardianConsent)return'حساب الابن أو الابنة يحتاج موافقة الولي الموثقة';
    return null;
  }
@@ -199,6 +205,221 @@ const FPCore=(()=>{
  function compareVersions(a,b){const x=String(a||'').split('.').map(Number),y=String(b||'').split('.').map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)?1:-1}return 0}
  function updateStatus(current,latest,dismissed){if(!latest)return{state:'unknown',message:'تعذر التحقق من التحديثات'};if(compareVersions(latest,current)<=0)return{state:'current',message:'أنت على أحدث إصدار'};if(dismissed&&String(dismissed)===String(latest))return{state:'dismissed',message:'طُبّق التحديث'};return{state:'available',message:`يوجد تحديث جديد v${latest}`}}
 
+
+ // --- رب الأسرة كامل الصلاحية، إدخال الزوجة والأبناء، مهام جاهزة بالعمر (v0.3.7) ---
+ // منقول من قواعد بوابة عائلته الخاصة دون تكرار حدث: لا دعوة للزوجة والأبناء،
+ // رب الأسرة يدخل بياناتهم وكلمة مؤقتة ويرسلها واتساب بنفسه.
+ const normalizeName=v=>clean(v).replace(/\s+/g,' ');
+ const ownerOf=(users,familyId)=>(users||[]).find(u=>u.familyId===familyId&&u.role==='owner')||null;
+ function childFirstName(user){if(!user)return'';const explicit=normalizeName(user.firstName);if(explicit)return explicit.split(' ')[0];return normalizeName(user.name).split(' ')[0]||''}
+ function displayName(user,users){
+   if(!user)return'--';const stored=normalizeName(user.name);
+   if(!isChildRole(user.role))return stored||'--';
+   const first=childFirstName(user),owner=ownerOf(users,user.familyId),ownerName=normalizeName(owner&&owner.name);
+   if(!first)return stored||'--';
+   if(user.firstName)return ownerName?first+' '+ownerName:first;
+   if(!stored.includes(' '))return ownerName?stored+' '+ownerName:stored;
+   return stored;
+ }
+ function memberNameForRole(role,enteredName,users,familyId){
+   const name=normalizeName(enteredName);if(!isChildRole(role))return name;
+   const owner=ownerOf(users,familyId),ownerName=normalizeName(owner&&owner.name);
+   return ownerName?name+' '+ownerName:name;
+ }
+ function validateMemberName(role,enteredName){
+   const name=normalizeName(enteredName);
+   if(!name)return role==='wife'?'أدخل اسم الزوجة الكامل':'أدخل الاسم الأول فقط';
+   if(isChildRole(role)&&name.includes(' '))return'للأبناء أدخل الاسم الأول فقط، وسيكمل النظام الاسم الكامل ملحقًا باسم رب الأسرة';
+   return null;
+ }
+ function parseDate(v){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||''));if(!m)return null;const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));return d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3]?d:null}
+ function todayRiyadh(now=Date.now()){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh'}).format(new Date(now))}
+ function validBirthDate(v,todayStr=todayRiyadh()){const d=parseDate(v),t=parseDate(todayStr);return !!d&&!!t&&d<=t&&d.getUTCFullYear()>=1900}
+ function ageFromBirthDate(birthDate,todayStr=todayRiyadh()){
+   const b=parseDate(birthDate),t=parseDate(todayStr);if(!b||!t||b>t)return null;
+   let years=t.getUTCFullYear()-b.getUTCFullYear(),months=t.getUTCMonth()-b.getUTCMonth();
+   if(t.getUTCDate()<b.getUTCDate())months--;if(months<0){years--;months+=12}
+   return{years,months};
+ }
+ function formatAge(birthDate,todayStr=todayRiyadh()){
+   const a=ageFromBirthDate(birthDate,todayStr);if(!a)return'--';
+   const y=a.years===0?'':a.years===1?'سنة واحدة':a.years===2?'سنتان':a.years+' سنة';
+   const mo=a.months===0?'':a.months===1?'شهر واحد':a.months===2?'شهران':a.months+' أشهر';
+   return[y,mo].filter(Boolean).join(' و')||'أقل من شهر';
+ }
+ const AGE_BANDS=[
+  {id:'under6',label:'أقل من 6 سنوات',min:0,max:5,suggestedPoints:5},
+  {id:'6to9',label:'6 إلى 9 سنوات',min:6,max:9,suggestedPoints:10},
+  {id:'10to12',label:'10 إلى 12 سنة',min:10,max:12,suggestedPoints:15},
+  {id:'13to15',label:'13 إلى 15 سنة',min:13,max:15,suggestedPoints:20},
+  {id:'16plus',label:'16 سنة فأكثر',min:16,max:200,suggestedPoints:25}];
+ function ageBand(birthDate,todayStr=todayRiyadh()){
+   const a=ageFromBirthDate(birthDate,todayStr);if(!a)return null;
+   return AGE_BANDS.find(b=>a.years>=b.min&&a.years<=b.max)||null;
+ }
+ // مهام جاهزة من النظام مصنفة بالعمر؛ يختارها رب الأسرة أو الأم ويسندها لفرد،
+ // أو يضيف مهمة خاصة به من عنده. النقاط مقترحة وقابلة للتعديل عند الإسناد.
+ const READY_TASKS={
+  under6:[['ترتيب ألعابه في مكانها',5],['وضع ملابسه في مكانها',5],['مسح طاولة طعامه',5],['وضع حذائه عند الباب',5]],
+  '6to9':[['ترتيب غرفته',10],['تجهيز حقيبة المدرسة',10],['سقي النبات',10],['ترتيب سريره صباحًا',10]],
+  '10to12':[['غسل الصحون',15],['ترتيب المجلس',15],['مساعدة في المقاضي',15],['تنظيم مكتبه وأدواته',15]],
+  '13to15':[['تنظيف السيارة من الداخل',20],['تجهيز وجبة بسيطة',20],['متابعة أخ أصغر في واجب',20],['ترتيب مخزن البيت',20]],
+  '16plus':[['مشوار قريب للبيت',25],['صيانة بسيطة في البيت',25],['تنظيم مخزن أو ملفات',25],['متابعة مقاضي الأسبوع',25]]};
+ function readyTasksFor(user,todayStr=todayRiyadh()){
+   if(!user||!isChildRole(user.role))return[];
+   const band=ageBand(user.birthDate,todayStr);if(!band)return[];
+   return READY_TASKS[band.id].map(([title,points],i)=>({id:band.id+'-'+(i+1),bandId:band.id,bandLabel:band.label,title,points}));
+ }
+ function readyTaskById(templateId){
+   for(const band of AGE_BANDS){
+     const found=READY_TASKS[band.id].map(([title,points],i)=>({id:band.id+'-'+(i+1),bandId:band.id,bandLabel:band.label,title,points}))
+       .find(x=>x.id===templateId);
+     if(found)return found;
+   }
+   return null;
+ }
+ function validateFamilyMemberInput(actor,users,x={},opts={}){
+   if(!headHasFullAuthority(actor,actor&&actor.familyId))return'إدخال بيانات الزوجة والأبناء بيد رب الأسرة فقط';
+   if(!['wife','son','daughter'].includes(x.role))return'اختر الدور: الزوجة أو الابن أو الابنة';
+   const nameErr=validateMemberName(x.role,x.name);if(nameErr)return nameErr;
+   const mobile=normalizeSaudiMobile(x.mobile),email=clean(x.email).toLowerCase();
+   if(!mobile)return'رقم جوال سعودي صحيح يبدأ بـ05';
+   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return'بريد إلكتروني صحيح';
+   if(x.birthDate&&!validBirthDate(x.birthDate,opts.todayStr))return'تاريخ الميلاد غير صحيح';
+   if(isChildRole(x.role)&&!x.birthDate)return'تاريخ ميلاد الابن أو الابنة لازم لتصنيف مهامه الجاهزة بحسب عمره';
+   if(String(x.tempPassword||'').length<8)return'كلمة المرور المؤقتة 8 أحرف فأكثر';
+   if(x.role==='wife'&&(users||[]).some(u=>u.familyId===actor.familyId&&u.role==='wife'))
+     return'حساب الزوجة مضبوط أصلًا في عائلتك؛ صحح بياناتها من قسم تصحيح بيانات فرد بدل إنشاء حساب ثانٍ';
+   if((users||[]).some(u=>normalizeSaudiMobile(u.mobile)===mobile))return'رقم الجوال مسجل ولا يمكن تكراره لأنه من بيانات الدخول';
+   if((users||[]).some(u=>clean(u.email).toLowerCase()===email))return'البريد مسجل ولا يمكن تكراره';
+   const limit=Number(opts.memberLimit);
+   if(isFinite(limit)&&limit>0&&(users||[]).filter(u=>u.familyId===actor.familyId).length>=limit)
+     return'بلغت عائلتك حد أفراد باقتها؛ رقِّ الباقة قبل إضافة فرد جديد';
+   return null;
+ }
+ function buildFamilyMember(actor,users,x={},passHash,now=Date.now()){
+   const err=validateFamilyMemberInput(actor,users,x);if(err)throw new Error(err);
+   if(!clean(passHash))throw new Error('كلمة المرور المؤقتة غير مضبوطة');
+   const member={id:id(),familyId:actor.familyId,role:x.role,
+     name:memberNameForRole(x.role,x.name,users,actor.familyId),
+     mobile:normalizeSaudiMobile(x.mobile),email:clean(x.email).toLowerCase(),
+     birthDate:x.birthDate||'',passHash,mustChangePassword:true,guardianConsent:isChildRole(x.role),createdAt:now};
+   if(isChildRole(x.role))member.firstName=normalizeName(x.name);
+   return member;
+ }
+ function canHeadCorrectMember(actor,target){
+   return headHasFullAuthority(actor,target&&target.familyId)&&['wife','son','daughter'].includes(target&&target.role);
+ }
+ function applyMemberCorrection(actor,users,memberId,enteredName,birthDate,todayStr=todayRiyadh()){
+   const target=(users||[]).find(u=>u.id===memberId);
+   if(!target)throw new Error('الفرد غير موجود');
+   if(!canHeadCorrectMember(actor,target))throw new Error('تصحيح اسم وتاريخ ميلاد الزوجة والأبناء بيد رب الأسرة فقط');
+   const nameErr=validateMemberName(target.role,enteredName);if(nameErr)throw new Error(nameErr);
+   if(birthDate&&!validBirthDate(birthDate,todayStr))throw new Error('تاريخ الميلاد غير صحيح');
+   if(isChildRole(target.role)&&!birthDate)throw new Error('تاريخ ميلاد الابن أو الابنة لازم لتصنيف مهامه بحسب عمره');
+   const name=normalizeName(enteredName);
+   if(isChildRole(target.role)){target.firstName=name;target.name=memberNameForRole(target.role,name,users,target.familyId)}
+   else{target.name=name;delete target.firstName}
+   target.birthDate=birthDate||'';return target;
+ }
+ function applyMemberContactUpdate(actor,users,memberId,mobile,email){
+   const target=(users||[]).find(u=>u.id===memberId);
+   if(!target)throw new Error('الفرد غير موجود');
+   if(!headHasFullAuthority(actor,target.familyId)||target.id===actor.id)
+     throw new Error('تحديث جوال وبريد أفراد العائلة بيد رب الأسرة فقط');
+   const m=normalizeSaudiMobile(mobile),e=clean(email).toLowerCase();
+   if(!m)throw new Error('رقم جوال سعودي صحيح يبدأ بـ05');
+   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))throw new Error('بريد إلكتروني صحيح');
+   if((users||[]).some(u=>u.id!==memberId&&(normalizeSaudiMobile(u.mobile)===m||clean(u.email).toLowerCase()===e)))
+     throw new Error('رقم الجوال أو البريد مسجل لفرد آخر ولا يمكن تكراره');
+   target.mobile=m;target.email=e;return target;
+ }
+ function canSeeBirthDate(viewer,target){
+   return !!viewer&&!!target&&viewer.familyId===target.familyId&&(isParent(viewer)||viewer.id===target.id);
+ }
+ function whatsappPhone(v){const p=normalizeSaudiMobile(v);return p?'966'+p.slice(1):null}
+ function whatsappLink(member,text){
+   const ph=whatsappPhone(member&&member.mobile);
+   return ph?'https://wa.me/'+ph+'?text='+encodeURIComponent(text||''):null;
+ }
+ function memberWhatsappMessage(member,tempPassword,url,users){
+   return 'السلام عليكم '+displayName(member,users||[member])+'، أنشأت لك حسابًا في بوابة العائلات: '+(url||'')+
+    '\nالدخول برقم جوالك '+normalizeSaudiMobile(member.mobile)+' أو بريدك '+clean(member.email).toLowerCase()+
+    '\nكلمة المرور المؤقتة: '+tempPassword+'\nعند أول دخول سيطلب منك تغييرها إلى كلمة مرور خاصة بك.';
+ }
+ const TASK_STATUSES={new:'جديدة',claimed:'أكّد إنجازها — بانتظار الاعتماد',approved:'معتمدة',returned:'أُعيدت للإكمال'};
+ function taskStatus(task){return task&&TASK_STATUSES[task.status]?task.status:'new'}
+ function canAssignTask(actor,assignee){
+   return !!actor&&!!assignee&&actor.familyId===assignee.familyId&&(isParent(actor)||headHasFullAuthority(actor,actor.familyId));
+ }
+ function buildAssignedTask(actor,assignee,x={},users=[],now=Date.now()){
+   if(!canAssignTask(actor,assignee))throw new Error('تكليف المهام من رب الأسرة أو الأم فقط، ولفرد من العائلة نفسها');
+   const template=x.templateId?readyTaskById(x.templateId):null;
+   if(x.templateId&&!template)throw new Error('المهمة الجاهزة غير موجودة');
+   const title=clean(x.title||(template&&template.title));
+   if(!title)throw new Error('اختر مهمة جاهزة أو اكتب مهمة خاصة');
+   const dueDate=clean(x.dueDate);
+   if(dueDate&&!parseDate(dueDate))throw new Error('موعد المهمة غير صحيح');
+   const band=isChildRole(assignee.role)?ageBand(assignee.birthDate,x.todayStr):null;
+   if(template&&(!band||template.bandId!==band.id))
+     throw new Error('هذه المهمة الجاهزة لا تناسب فئة عمر '+(displayName(assignee,users))+'؛ اختر من مهامه الجاهزة بحسب عمره');
+   let points=x.points===undefined||x.points===null||x.points===''?(template?template.points:(band?band.suggestedPoints:null)):Number(x.points);
+   if(points!==null&&(!isFinite(points)||points<0))throw new Error('النقاط صفر أو أكثر');
+   if(!isChildRole(assignee.role))points=null;
+   return{id:id(),familyId:actor.familyId,kind:'task',title,assigneeId:assignee.id,
+     dueDate:dueDate||'',when:dueDate||'',note:clean(x.note),points,
+     ageBand:band?band.id:null,readyTemplateId:template?template.id:null,
+     status:'new',createdBy:actor.id,by:displayName(actor,users),archived:false,createdAt:now};
+ }
+ function canViewTask(viewer,task){
+   if(!viewer||!task||task.familyId!==viewer.familyId||task.archived)return false;
+   return headHasFullAuthority(viewer,viewer.familyId)||isParent(viewer)||task.assigneeId===viewer.id||task.createdBy===viewer.id;
+ }
+ function canClaimTask(actor,task){
+   return !!actor&&!!task&&actor.familyId===task.familyId&&!task.archived&&
+     ['new','returned'].includes(taskStatus(task))&&(task.assigneeId===actor.id||headHasFullAuthority(actor,actor.familyId));
+ }
+ function canApproveTask(actor,task){
+   return !!actor&&!!task&&actor.familyId===task.familyId&&!task.archived&&taskStatus(task)==='claimed'&&isParent(actor);
+ }
+ function transitionTask(actor,task,action,todayStr=todayRiyadh()){
+   if(!task)throw new Error('المهمة غير موجودة');
+   if(action==='claim'){
+     if(!canClaimTask(actor,task))throw new Error('تأكيد إنجاز المهمة بيد المكلف بها أو رب الأسرة');
+     task.status='claimed';task.claimedBy=actor.id;task.claimedDate=todayStr;
+   }else if(action==='approve'){
+     if(!canApproveTask(actor,task))throw new Error('اعتماد إنجاز المهمة من رب الأسرة أو الأم بعد تأكيد المكلف');
+     task.status='approved';task.approvedBy=actor.id;task.approvedDate=todayStr;
+   }else if(action==='return'){
+     if(!canApproveTask(actor,task))throw new Error('إعادة المهمة للإكمال من رب الأسرة أو الأم');
+     task.status='returned';task.returnedBy=actor.id;task.returnedDate=todayStr;
+   }else if(action==='archive'){
+     if(!(headHasFullAuthority(actor,task.familyId)||isParent(actor)||task.createdBy===actor.id))
+       throw new Error('أرشفة المهمة بيد رب الأسرة أو الأم أو من أنشأها');
+     task.archived=true;
+   }else if(action==='restore'){
+     if(!(headHasFullAuthority(actor,task.familyId)||isParent(actor)))
+       throw new Error('استعادة المهمة بيد رب الأسرة أو الأم');
+     task.archived=false;
+   }else throw new Error('إجراء مهمة غير صالح');
+   return task;
+ }
+ function taskPointsInMonth(tasks,memberId,monthKey){
+   return(tasks||[]).filter(t=>t.assigneeId===memberId&&taskStatus(t)==='approved'&&!t.archived&&
+     String(t.approvedDate||t.dueDate||'').slice(0,7)===monthKey)
+     .reduce((a,t)=>a+(Number(t.points)||0),0);
+ }
+ function taskWhatsappMessage(task,assignee,assigner,url,users){
+   const lines=['السلام عليكم '+displayName(assignee,users||[assignee])+'، عندك مهمة جديدة في بوابة العائلات:',
+     'المهمة: '+clean(task.title),'الموعد: '+(task.dueDate||'--')];
+   if(task.points!==null&&task.points!==undefined)lines.push('النقاط عند اعتماد الإنجاز: '+task.points);
+   if(clean(task.note))lines.push('ملاحظة: '+clean(task.note));
+   lines.push('كلّفها: '+displayName(assigner,users||[assigner]));
+   if(url)lines.push('رابط البوابة: '+url);
+   lines.push('بعد تنفيذها ادخل البوابة وأكّد إنجازها من تبويب المهام.');
+   return lines.join('\n');
+ }
+
  // --- النسخة الاحتياطية والاستعادة وإعادة الضبط والبنر الإعلاني (v0.3.5) ---
  // v0.3.6: دخول موحّد واضح للمالك ورب الأسرة وأرقام عربية في الجوال
  const cloneJson=x=>JSON.parse(JSON.stringify(x));
@@ -310,6 +531,6 @@ const FPCore=(()=>{
  // إعادة ضبط المنصة للمالك: كل بيانات المنصة والعائلات، ويبقى حساب مدير المنصة وحده للدخول
  function resetPlatformData(db){return defaultDB(normalizeDB(db).admin)}
  function scoped(items,user){return items.filter(x=>canAccessFamily(user,x.familyId)&&!x.archived)}
- return{VERSION,THEMES,PLANS,ROLES,DAY,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
+ return{VERSION,THEMES,PLANS,ROLES,FAMILY_ROLES,AGE_BANDS,READY_TASKS,TASK_STATUSES,DAY,isHead,isParent,isChildRole,headHasFullAuthority,normalizeName,ownerOf,childFirstName,displayName,memberNameForRole,validateMemberName,parseDate,todayRiyadh,validBirthDate,ageFromBirthDate,formatAge,ageBand,readyTasksFor,readyTaskById,validateFamilyMemberInput,buildFamilyMember,canHeadCorrectMember,applyMemberCorrection,applyMemberContactUpdate,canSeeBirthDate,whatsappPhone,whatsappLink,memberWhatsappMessage,taskStatus,canAssignTask,buildAssignedTask,canViewTask,canClaimTask,canApproveTask,transitionTask,taskPointsInMonth,taskWhatsappMessage,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
 })();
 if(typeof module!=='undefined')module.exports=FPCore;
