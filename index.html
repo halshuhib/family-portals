@@ -1,0 +1,24 @@
+<!doctype html><html lang="ar" dir="rtl" data-theme="official"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بوابة العائلات — بيتك منظم، وعائلتك أقرب</title>
+<meta name="description" content="بوابة عائلية عربية لتنظيم مهام البيت والمقاضي والمواعيد وطلبات الأبناء ونقاطهم، بخصوصية وعزل لكل عائلة.">
+<link rel="stylesheet" href="assets/app.css"></head>
+<body>
+<header class="topbar">
+ <div class="brand"><span class="logo" aria-hidden="true">🏠</span><div><h1>بوابة العائلات</h1><p>بيتك منظم… وعائلتك أقرب</p></div></div>
+ <div class="top-meta">
+  <div class="clockbox"><strong id="clock">--</strong><span id="dateline">--</span></div>
+  <span id="ver" class="pill">v0.3.0 — تجربة مغلقة</span>
+  <label class="theme-label">السمة <select id="themeSelect" aria-label="اختيار سمة البوابة">
+   <option value="official">رسمية</option><option value="boys">أولاد</option><option value="girls">بنات</option>
+  </select></label>
+  <button id="podcastBtn" class="podcast" type="button">🎙️ <span id="podcastLabel">تك الخليج — أحدث حلقة</span></button>
+  <span id="who"></span><button id="logout" hidden>تسجيل الخروج</button>
+ </div>
+</header>
+<div id="updateBanner" class="update-banner" hidden role="status"></div>
+<main id="app"></main>
+<footer class="footer"><span>بوابة العائلات v0.3.0</span><span>تجربة مغلقة — لا بيع ولا قبض قبل الحسم النظامي</span><button id="checkUpdate" class="ghost" type="button">التحقق من التحديثات</button></footer>
+<div id="modal" hidden><div class="box"><p id="modalText"></p>
+<button id="modalYes">تأكيد</button><button id="modalNo">إلغاء</button></div></div>
+<script src="assets/core.js"></script><script src="assets/app.js"></script></body></html>

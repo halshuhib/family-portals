@@ -1,0 +1,94 @@
+rules_version = '2';
+// بوابة العائلات التجارية — تجربة مغلقة، لم تُنشر.
+// العزل بقواعد الخادم: كل عائلة مساحة مستقلة، ومدير المنصة يرى الاشتراكات فقط.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isPlatformAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+    }
+    function memberOf(familyId) {
+      return signedIn() && exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+    }
+    function roleOf(familyId) {
+      return get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data.role;
+    }
+    function manages(familyId) { return memberOf(familyId) && roleOf(familyId) in ['owner', 'partner']; }
+    function owns(familyId) { return memberOf(familyId) && roleOf(familyId) == 'owner'; }
+
+    // مديرو المنصة: يُنشأون من وحدة تحكم Firebase فقط، لا من التطبيق.
+    match /platformAdmins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // بيانات الاشتراك منفصلة عن محتوى العائلة؛ مدير المنصة يقرأها فقط.
+    match /subscriptions/{familyId} {
+      allow read: if isPlatformAdmin() || owns(familyId);
+      allow create: if owns(familyId);
+      // الاعتماد بعد الاستلام بيد مدير المنصة وحده، ولا حذف.
+      allow update: if isPlatformAdmin();
+      allow delete: if false;
+    }
+    match /paymentRequests/{requestId} {
+      allow read: if isPlatformAdmin() || owns(resource.data.familyId);
+      allow create: if owns(request.resource.data.familyId)
+        && request.resource.data.status == 'pending';
+      allow update: if isPlatformAdmin();
+      allow delete: if false;
+    }
+
+    // أسعار الباقات السنوية وسياساتها من جهة واحدة: مدير المنصة يكتب، والصفحة الرئيسية تقرأ.
+    match /planPricing/{docId} {
+      allow read: if true;
+      allow write: if isPlatformAdmin();
+    }
+    // أكواد الخصم للسنوي فقط؛ المخفية لا تُعرض، والتحقق النهائي عند الاعتماد بيد المدير.
+    match /coupons/{couponId} {
+      allow read, write: if isPlatformAdmin();
+    }
+    // حسابات الدفع المفعّلة تظهر للمستفيد ليختار، والافتراضي أولًا في الواجهة.
+    match /paymentAccounts/{accountId} {
+      allow read: if resource.data.enabled == true && resource.data.archived == false || isPlatformAdmin();
+      allow write: if isPlatformAdmin();
+    }
+    // الفواتير: تصدر باعتماد المدير بعد الاستلام، وإلغاء الطلب يوسمها ملغاة دون حذف.
+    match /invoices/{invoiceId} {
+      allow read: if isPlatformAdmin() || owns(resource.data.familyId);
+      allow create, update: if isPlatformAdmin();
+      allow delete: if false;
+    }
+    // حركات الإدارة المالية للمدير وحده، أرشفة بدل حذف.
+    match /financeEntries/{entryId} {
+      allow read, write: if isPlatformAdmin();
+    }
+
+    match /families/{familyId} {
+      // إنشاء العائلة: مالكها هو المنشئ، وتجربة 14 يومًا بلا بطاقة.
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read: if memberOf(familyId);
+      allow update: if manages(familyId);
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow read: if memberOf(familyId);
+        // الدعوة بيد المالك/الشريك؛ حساب الابن يشترط موافقة ولي موثقة.
+        allow create: if manages(familyId)
+          && (request.resource.data.role != 'child'
+              || request.resource.data.guardianConsent == true);
+        allow update: if owns(familyId);
+        allow delete: if false;
+      }
+
+      // محتوى العائلة: لا مدير منصة ولا عائلة أخرى، حتى بمعرّف مستند معروف.
+      match /{collection}/{docId} {
+        allow read: if memberOf(familyId);
+        allow create, update: if memberOf(familyId)
+          && request.resource.data.familyId == familyId;
+        allow delete: if false; // أرشفة بدل حذف
+      }
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
