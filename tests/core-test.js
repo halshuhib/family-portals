@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.2'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.3'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -71,4 +71,8 @@ t('ملخص مالي إيرادات ومصروفات وصافي',()=>{const entr
 t('حركة مالية غير صالحة مرفوضة',()=>{assert.ok(C.validateFinanceEntry({kind:'x',title:'أ',amount:1}));
  assert.ok(C.validateFinanceEntry({kind:'expense',title:'',amount:1}));assert.throws(()=>C.createFinanceEntry({kind:'expense',title:'أ',amount:0},now))});
 
+t('دخول المدير ظاهر والنماذج تستجيب للإدخال',()=>{const s=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ assert.ok(s.includes('مدير المنصة — دخول حسين كمالك للبوابة'));assert.ok(!s.includes('<details class="card admin-box">'));
+ assert.ok(s.includes('onsubmit="event.preventDefault();login()"'));assert.ok(s.includes('onsubmit="event.preventDefault();registerFamily()"'));
+ assert.ok(s.includes('الحسابات في التجربة المغلقة محلية في متصفح الجهاز'))});
 console.log(`\n${n}/${n} ناجحة`);

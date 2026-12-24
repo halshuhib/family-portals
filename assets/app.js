@@ -18,7 +18,7 @@ const myFamily=()=>{const u=me();return u?DB.families.find(f=>f.id===u.familyId)
 const moneyFmt=v=>v===null||v===undefined?'--':Number(v).toLocaleString('ar-SA',{minimumFractionDigits:2,maximumFractionDigits:2})+' ر.س';
 const fmt=t=>t?new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{dateStyle:'medium'}).format(t)+' / '+new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{dateStyle:'medium'}).format(t):'--';
 const roleName={owner:'مالك العائلة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
-function pwField(id,label){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="new-password"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
+function pwField(id,label,ac='new-password'){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${ac}"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
 
 function render(){
  const u=me(),admin=session&&session.kind==='admin';
@@ -114,24 +114,24 @@ function renderAuth(){
  <p class="notice">الاشتراك برسم سنوي فقط، والأسعار الظاهرة من لوحة تحكم إدارة البوابة. الدفع تحويل أو محفظة تختار حسابها، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. <b>لا بيع ولا قبض قبل الحسم النظامي.</b></p></section>
 
  <section class="grid auth-grid">
- <div class="card auth" id="register"><h2>تسجيل رب أسرة</h2><p>تجربة مجانية 14 يومًا بلا بطاقة وبلا تحويل تلقائي لمدفوع.</p>
+ <form class="card auth" id="register" onsubmit="event.preventDefault();registerFamily()"><h2>تسجيل رب أسرة</h2><p>تجربة مجانية 14 يومًا بلا بطاقة وبلا تحويل تلقائي لمدفوع.</p>
   <label>اسم العائلة</label><input id="famName" autocomplete="off">
   <label>اسم رب الأسرة الكامل</label><input id="ownerName" autocomplete="off">
   <label>رقم الجوال (بيانات دخول، لا يتكرر)</label><input id="regMobile" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off">
   <label>البريد الإلكتروني</label><input id="regEmail" type="email" autocomplete="off">
   <label>تاريخ ميلاد رب الأسرة</label><input id="regBirth" type="date">
   ${pwField('regPass','كلمة المرور (8 أحرف فأكثر)')}
-  <button onclick="registerFamily()">ابدأ التجربة المجانية</button><p id="regMsg"></p></div>
+  <button type="submit">ابدأ التجربة المجانية</button><p id="regMsg"></p></form>
 
- <div class="card auth" id="login"><h2>تسجيل الدخول</h2><p>ادخل برقم جوالك أو بريدك الإلكتروني.</p>
+ <div class="card auth" id="login"><form onsubmit="event.preventDefault();login()"><h2>تسجيل الدخول</h2><p>ادخل برقم جوالك أو بريدك الإلكتروني وكلمة المرور التي سجلت بها <b>على هذا الجهاز</b>. الحسابات في التجربة المغلقة محلية في متصفح الجهاز حتى ربط Firebase، فالحساب المسجل على جهاز آخر لا يظهر هنا بعد؛ إن لم تسجل على هذا الجهاز فابدأ من «تسجيل رب أسرة».</p>
   <label>رقم الجوال أو البريد</label><input id="loginId" autocomplete="off">
-  ${pwField('loginPass','كلمة المرور')}
-  <button class="alt" onclick="login()">دخول</button><p id="loginMsg"></p>
-  <hr><h3>انضم بدعوة وليّك</h3><label>رمز الدعوة</label><input id="invCode">
+  ${pwField('loginPass','كلمة المرور','current-password')}
+  <button class="alt" type="submit">دخول</button><p id="loginMsg"></p></form>
+  <hr><form onsubmit="event.preventDefault();joinInvite()"><h3>انضم بدعوة وليّك</h3><label>رمز الدعوة</label><input id="invCode">
   <label>اسمك</label><input id="invName"><label>رقم جوالك</label><input id="invMobile" inputmode="tel" placeholder="05xxxxxxxx">
   <label>بريدك</label><input id="invEmail" type="email">
   ${pwField('invPass','كلمة المرور')}
-  <button class="ghost" onclick="joinInvite()">انضمام</button><p id="invMsg"></p></div>
+  <button class="ghost" type="submit">انضمام</button><p id="invMsg"></p></form></div>
  </section>
 
  <section class="section"><h2>أسئلة سريعة</h2><div class="faq">
@@ -140,10 +140,11 @@ function renderAuth(){
   <details><summary>هل فيها تتبع موقع أو مراقبة للأبناء؟</summary><p>لا تتبع موقع ولا مراقبة ولا إعلانات. حساب الابن أو الابنة بدعوة وليّه وموافقته الموثقة فقط.</p></details>
   <details><summary>كيف أدفع بعد التجربة؟</summary><p>برسم سنوي بحسب الباقة، تحويلًا أو محفظة برقم الجوال، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. ولا بيع ولا قبض قبل الحسم النظامي.</p></details>
  </div></section>
- <details class="card admin-box"><summary>مدير المنصة</summary><p>يرى الاشتراكات وطلبات الدفع فقط، ولا يرى محتوى أي عائلة.</p>
-  <label>بريد المدير</label><input id="admEmail" type="email">${pwField('admPass','كلمة المرور')}
-  <button class="warn" onclick="${DB.admin?'adminLogin':'adminSetup'}()">${DB.admin?'دخول المدير':'إعداد مدير المنصة أول مرة'}</button>
-  <p id="admMsg"></p></details>`;
+ <form class="card admin-box" id="admin" onsubmit="event.preventDefault();${DB.admin?'adminLogin':'adminSetup'}()"><h2>مدير المنصة — دخول حسين كمالك للبوابة</h2>
+  <p>${DB.admin?'حساب المدير مضبوط على هذا الجهاز: ادخل ببريده وكلمة مروره.':'أول مرة على هذا الجهاز: أنشئ حساب مدير المنصة ببريدك وكلمة مرور تختارها، ثم يصبح هذا النموذج دخولًا للمدير.'} يرى الاشتراكات وطلبات الدفع فقط، ولا يرى محتوى أي عائلة. يمكنك استعمال بريدك نفسه لمدير المنصة ولتسجيلك كرب أسرة، فهما حسابان منفصلان في التجربة المغلقة، وحساب المدير محلي في متصفح هذا الجهاز حتى ربط Firebase.</p>
+  <label>بريد المدير</label><input id="admEmail" type="email">${pwField('admPass','كلمة المرور','current-password')}
+  <button class="warn" type="submit">${DB.admin?'دخول المدير':'إعداد مدير المنصة أول مرة'}</button>
+  <p id="admMsg"></p></form>`;
 }
 
 async function registerFamily(){
@@ -158,8 +159,8 @@ async function registerFamily(){
  session={kind:'user',id:user.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));tab='today';render();
 }
 async function login(){
- const ident=FPCore.clean($('#loginId').value),mobile=FPCore.normalizeSaudiMobile(ident),u=DB.users.find(x=>x.email===ident.toLowerCase()||(mobile&&FPCore.normalizeSaudiMobile(x.mobile)===mobile));
- if(!u||u.passHash!==await hash($('#loginPass').value))return $('#loginMsg').innerHTML='<span class="err">البريد أو كلمة المرور غير صحيحة.</span>';
+ const ident=FPCore.clean($('#loginId').value),mobile=FPCore.normalizeSaudiMobile(ident),u=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===ident.toLowerCase()||(mobile&&FPCore.normalizeSaudiMobile(x.mobile)===mobile));
+ if(!u||u.passHash!==await hash($('#loginPass').value))return $('#loginMsg').innerHTML='<span class="err">رقم الجوال أو البريد أو كلمة المرور غير صحيحة، أو لا حساب بهذه البيانات على هذا الجهاز. تحقق، أو سجّل كرب أسرة على هذا الجهاز أولًا.</span>';
  session={kind:'user',id:u.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));tab='today';render();
 }
 async function joinInvite(){
@@ -175,13 +176,14 @@ async function joinInvite(){
  session={kind:'user',id:user.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
 }
 async function adminSetup(){
+ if(DB.admin)return $('#admMsg').innerHTML='<span class="err">حساب المدير مضبوط أصلًا على هذا الجهاز؛ ادخل ببريده وكلمة مروره.</span>';
  const email=FPCore.clean($('#admEmail').value).toLowerCase(),pass=$('#admPass').value;
  if(!email.includes('@')||pass.length<8)return $('#admMsg').innerHTML='<span class="err">بريد صحيح وكلمة مرور من 8 أحرف.</span>';
  DB.admin={email,passHash:await hash(pass)};save();session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
 }
 async function adminLogin(){
  if(!DB.admin||DB.admin.email!==FPCore.clean($('#admEmail').value).toLowerCase()||DB.admin.passHash!==await hash($('#admPass').value))
-  return $('#admMsg').innerHTML='<span class="err">بيانات المدير غير صحيحة.</span>';
+  return $('#admMsg').innerHTML='<span class="err">بريد المدير أو كلمة مروره غير صحيحة على هذا الجهاز. تحقق من البريد الذي ضبطت به المدير هنا.</span>';
  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
 }
 function renderAdmin(){
