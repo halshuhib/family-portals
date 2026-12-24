@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.1'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.2'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
