@@ -22,11 +22,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // بيانات الاشتراك منفصلة عن محتوى العائلة؛ مدير المنصة يقرأها فقط.
+    // بيانات الاشتراك منفصلة عن محتوى العائلة؛ فيها تواصل رب الأسرة وحالة الحظر/الأرشفة، ومدير المنصة يديرها فقط.
     match /subscriptions/{familyId} {
       allow read: if isPlatformAdmin() || owns(familyId);
       allow create: if owns(familyId);
-      // الاعتماد بعد الاستلام بيد مدير المنصة وحده، ولا حذف.
+      // التفعيل والتمديد والإيقاف والحظر وفكه والأرشفة والاستعادة واعتماد الاستلام بيد مدير المنصة وحده، ولا حذف.
       allow update: if isPlatformAdmin();
       allow delete: if false;
     }
@@ -48,11 +48,11 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isPlatformAdmin();
     }
-    // أكواد الخصم للسنوي فقط؛ المخفية لا تُعرض، والتحقق النهائي عند الاعتماد بيد المدير.
+    // أكواد الخصم للسنوي فقط، لباقة محددة أو جميع الباقات (plan == 'all')؛ المخفية لا تُعرض، والتحقق النهائي عند الاعتماد بيد المدير.
     match /coupons/{couponId} {
       allow read, write: if isPlatformAdmin();
     }
-    // حسابات الدفع المفعّلة تظهر للمستفيد ليختار، والافتراضي أولًا في الواجهة.
+    // حسابات المالك البنكية ومحافظه الرقمية: المفعّلة تظهر للمستفيد ليختار، والافتراضي أولًا ومختارًا في الواجهة.
     match /paymentAccounts/{accountId} {
       allow read: if resource.data.enabled == true && resource.data.archived == false || isPlatformAdmin();
       allow write: if isPlatformAdmin();

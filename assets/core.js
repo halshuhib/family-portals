@@ -3,7 +3,7 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.7';
+ const VERSION='0.3.8';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
  const ROLES=['owner','wife','son','daughter','partner','member','child'];
  const FAMILY_ROLES={owner:'رب الأسرة — كامل الصلاحية',wife:'الزوجة — شريكة إدارة البيت',son:'الابن',daughter:'الابنة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
@@ -12,11 +12,79 @@ const FPCore=(()=>{
  const clean=s=>String(s||'').trim();
  function trialEnd(start){return start+14*DAY}
  function subscriptionState(family,now=Date.now()){
-   if(!family)return{state:'none',canEdit:false};
-   if(family.subscription&&family.subscription.status==='active'&&family.subscription.endsAt>now)
-     return{state:'active',canEdit:true,plan:family.subscription.plan,endsAt:family.subscription.endsAt,autoRenew:family.subscription.autoRenew!==false};
-   if(family.trialEndsAt>now)return{state:'trial',canEdit:true,plan:'family',endsAt:family.trialEndsAt};
-   return{state:'expired',canEdit:false,plan:null,endsAt:family.trialEndsAt};
+   if(!family)return{state:'none',canEdit:false,canLogin:false};
+   const sub=family.subscription||null;
+   const plan=sub&&PLANS[sub.plan]?sub.plan:null;
+   const endsAt=sub&&sub.endsAt?sub.endsAt:family.trialEndsAt;
+   const base={canEdit:false,canLogin:true,plan,endsAt,autoRenew:!!sub&&sub.autoRenew!==false,
+     blocked:!!family.blocked,blockReason:clean(family.blockReason),archived:!!family.archived};
+   // الحظر والأرشفة بيد مدير المنصة: يوقفان دخول أفراد العائلة وتعديلهم مع بقاء البيانات
+   if(family.archived)return{...base,state:'archived',canLogin:false};
+   if(family.blocked)return{...base,state:'blocked',canLogin:false};
+   if(sub&&sub.status==='suspended'&&sub.endsAt>now)return{...base,state:'suspended'};
+   if(sub&&sub.status==='active'&&sub.endsAt>now)
+     return{...base,state:'active',canEdit:true};
+   if(family.trialEndsAt>now)return{...base,state:'trial',canEdit:true,plan:'family',endsAt:family.trialEndsAt};
+   return{...base,state:'expired',plan:null,endsAt:family.trialEndsAt};
+ }
+ const SUBSCRIBER_STATES={trial:'تجربة مجانية',active:'اشتراك فعّال',expired:'منتهية',suspended:'اشتراك موقوف',blocked:'محظورة',archived:'مؤرشفة',none:'--'};
+ function blockFamily(family,reason='',now=Date.now()){
+   if(!family)throw new Error('المشترك غير موجود');
+   if(family.archived)throw new Error('المشترك مؤرشف أصلًا؛ استعده أولًا ثم احظره إن لزم');
+   family.blocked=true;family.blockedAt=now;family.blockReason=clean(reason);delete family.unblockedAt;
+   return family;
+ }
+ function unblockFamily(family,now=Date.now()){
+   if(!family)throw new Error('المشترك غير موجود');
+   family.blocked=false;family.unblockedAt=now;delete family.blockedAt;delete family.blockReason;
+   return family;
+ }
+ function archiveFamily(family,now=Date.now()){
+   if(!family)throw new Error('المشترك غير موجود');
+   family.archived=true;family.archivedAt=now;return family;
+ }
+ function restoreFamily(family,now=Date.now()){
+   if(!family)throw new Error('المشترك غير موجود');
+   family.archived=false;family.restoredAt=now;delete family.archivedAt;return family;
+ }
+ // تفعيل/تمديد يدوي بيد مدير المنصة، برسم سنوي فقط؛ لا يتجاوز حظرًا أو أرشفة
+ function activateSubscription(family,plan,now=Date.now(),opts={}){
+   if(!family)throw new Error('المشترك غير موجود');
+   if(!PLANS[plan])throw new Error('اختر باقة صالحة');
+   if(family.archived)throw new Error('المشترك مؤرشف؛ استعده قبل تفعيل اشتراكه');
+   if(family.blocked)throw new Error('المشترك محظور؛ فك الحظر قبل تفعيل اشتراكه');
+   const months=opts.months===undefined?12:Number(opts.months);
+   if(months!==12)throw new Error('الاشتراك برسم سنوي فقط');
+   const current=family.subscription&&family.subscription.endsAt||0;
+   const base=Math.max(now,current,family.trialEndsAt||0);
+   family.subscription={plan,status:'active',startsAt:now,endsAt:base+12*30*DAY,
+     autoRenew:opts.autoRenew!==false,activatedBy:'platform-admin',activatedAt:now};
+   return family.subscription;
+ }
+ function suspendSubscription(family,now=Date.now()){
+   if(!family||!family.subscription)throw new Error('لا اشتراك مدفوع لهذا المشترك');
+   if(family.subscription.endsAt<=now)throw new Error('اشتراك هذا المشترك منتهٍ أصلًا');
+   family.subscription.status='suspended';family.subscription.suspendedAt=now;return family.subscription;
+ }
+ function resumeSubscription(family,now=Date.now()){
+   if(!family||!family.subscription||family.subscription.status!=='suspended')
+     throw new Error('اشتراك هذا المشترك ليس موقوفًا');
+   if(family.archived)throw new Error('المشترك مؤرشف؛ استعده قبل إعادة تفعيل اشتراكه');
+   if(family.blocked)throw new Error('المشترك محظور؛ فك الحظر قبل إعادة تفعيل اشتراكه');
+   if(family.subscription.endsAt<=now)throw new Error('انتهت مدة الاشتراك أثناء إيقافه؛ فعّله سنة جديدة');
+   family.subscription.status='active';family.subscription.resumedAt=now;delete family.subscription.suspendedAt;
+   return family.subscription;
+ }
+ function extendTrial(family,days=14,now=Date.now()){
+   if(!family)throw new Error('المشترك غير موجود');
+   if(family.archived)throw new Error('المشترك مؤرشف؛ استعده قبل تمديد تجربته');
+   if(family.blocked)throw new Error('المشترك محظور؛ فك الحظر قبل تمديد تجربته');
+   const d=Number(days);if(!Number.isInteger(d)||d<1||d>90)throw new Error('تمديد التجربة بالأيام من 1 إلى 90');
+   family.trialEndsAt=Math.max(now,family.trialEndsAt||0)+d*DAY;return family.trialEndsAt;
+ }
+ function setAutoRenew(family,enabled){
+   if(!family||!family.subscription)throw new Error('لا اشتراك مدفوع لهذا المشترك');
+   family.subscription.autoRenew=!!enabled;return family.subscription;
  }
  function canAccessFamily(user,familyId){return !!user&&user.familyId===familyId&&ROLES.includes(user.role)}
  function isHead(user){return !!user&&user.role==='owner'}
@@ -49,16 +117,17 @@ const FPCore=(()=>{
    if(!validTaxNumber(taxNumber))return{total,net:total,tax:0,rate:0};
    const net=money(total/1.15);return{total,net,tax:money(total-net),rate:0.15};
  }
+ const COUPON_PLANS={...PLANS,all:{name:'جميع الباقات'}};
  function createCoupon(x={},now=Date.now()){
    const code=clean(x.code).toUpperCase(),percent=Number(x.percent),days=Number(x.durationDays);
    if(!code)throw new Error('أدخل كود الخصم');
-   if(!PLANS[x.plan])throw new Error('اختر باقة الكود؛ كود باقة لا يعمل في غيرها');
+   if(!COUPON_PLANS[x.plan])throw new Error('اختر باقة الكود أو جميع الباقات؛ كود باقة محددة لا يعمل في غيرها');
    if(!isFinite(percent)||percent<=0||percent>90)throw new Error('نسبة الخصم بين 1 و90');
    if(!Number.isInteger(days)||days<5)throw new Error('مدة الكود بالأيام ولا تقل عن 5 أيام');
    return{id:id(),code,plan:x.plan,percent,durationDays:days,hidden:!!x.hidden,archived:false,createdAt:now,expiresAt:now+days*DAY,usedCount:0};
  }
  function couponState(c,plan,now=Date.now()){
-   if(!c)return'none';if(c.archived)return'archived';if(c.plan!==plan)return'wrong-plan';
+   if(!c)return'none';if(c.archived)return'archived';if(c.plan!=='all'&&c.plan!==plan)return'wrong-plan';
    if(c.expiresAt<=now)return'expired';return'active';
  }
  // الظاهرة في القائمة المنسدلة؛ المخفية تعمل بالكتابة اليدوية فقط
@@ -80,26 +149,60 @@ const FPCore=(()=>{
    return{code:c.code,couponId:c.id,percent:c.percent,basePrice:base,discount,total:money(base-discount)};
  }
  function accountInitials(name){return clean(name).split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'؟'}
+ const PAYMENT_ACCOUNT_KINDS={wallet:'محفظة رقمية',bank:'حساب بنكي'};
+ function paymentAccountKind(x){return PAYMENT_ACCOUNT_KINDS[x&&x.kind]?x.kind:'wallet'}
  function validatePaymentAccount(x={}){
-   if(!clean(x.provider))return'اسم الشركة أو البنك أو المحفظة';
+   const kind=x.kind===undefined?'wallet':x.kind;
+   if(!PAYMENT_ACCOUNT_KINDS[kind])return'اختر نوع الحساب: حساب بنكي أو محفظة رقمية';
+   if(!clean(x.provider))return kind==='bank'?'اسم البنك':'اسم المحفظة الرقمية';
    if(!clean(x.holder))return'اسم صاحب الحساب';
-   if(!clean(x.identifier))return'رقم الجوال أو الآيبان أو رقم الحساب';
+   const ident=clean(x.identifier).replace(/\s+/g,'');
+   if(!ident)return kind==='bank'?'الآيبان أو رقم الحساب البنكي':'رقم جوال المحفظة أو معرّفها';
+   if(kind==='bank'&&/^SA/i.test(ident)&&!/^SA\d{22}$/i.test(ident))
+     return'الآيبان السعودي يبدأ بـ SA ثم 22 رقمًا';
+   if(kind==='wallet'&&/^(\+?966|0)?5\d/.test(ident)&&!normalizeSaudiMobile(ident))
+     return'رقم جوال المحفظة سعودي صحيح يبدأ بـ05';
    return null;
  }
  function createPaymentAccount(x={},now=Date.now()){
    const err=validatePaymentAccount(x);if(err)throw new Error(err);
-   return{id:id(),provider:clean(x.provider),holder:clean(x.holder),identifier:clean(x.identifier),
-     enabled:x.enabled!==false,isDefault:!!x.isDefault,logo:x.logo||null,initials:accountInitials(x.provider),
-     archived:false,createdAt:now};
+   return{id:id(),kind:paymentAccountKind(x),provider:clean(x.provider),holder:clean(x.holder),
+     identifier:clean(x.identifier),enabled:x.enabled!==false,isDefault:!!x.isDefault,
+     logo:x.logo||null,initials:accountInitials(x.provider),archived:false,createdAt:now};
+ }
+ function updatePaymentAccount(accounts,accountId,x={},now=Date.now()){
+   const acc=(accounts||[]).find(a=>a.id===accountId);
+   if(!acc)throw new Error('حساب الدفع غير موجود');
+   const next={...acc,...x};
+   const err=validatePaymentAccount(next);if(err)throw new Error(err);
+   acc.kind=paymentAccountKind(next);acc.provider=clean(next.provider);acc.holder=clean(next.holder);
+   acc.identifier=clean(next.identifier);acc.initials=accountInitials(next.provider);
+   if(x.enabled!==undefined)acc.enabled=!!x.enabled;
+   if(x.archived!==undefined)acc.archived=!!x.archived;
+   if(Object.prototype.hasOwnProperty.call(x,'logo'))acc.logo=x.logo||null;
+   acc.updatedAt=now;
+   if(x.isDefault)setDefaultAccount(accounts,acc.id);else ensureDefaultAccount(accounts);
+   return acc;
  }
  // جميع الحسابات المفعّلة تظهر للمستفيد، والافتراضي أولًا ومختارًا
  function payableAccounts(accounts=[]){
    return accounts.filter(a=>a.enabled&&!a.archived)
      .sort((a,b)=>(b.isDefault?1:0)-(a.isDefault?1:0)||a.createdAt-b.createdAt);
  }
+ function ensureDefaultAccount(accounts=[]){
+   const usable=accounts.filter(a=>a.enabled&&!a.archived)
+     .sort((a,b)=>a.createdAt-b.createdAt);
+   if(!usable.length){accounts.forEach(a=>{a.isDefault=false});return null}
+   const current=usable.find(a=>a.isDefault)||usable[0];
+   accounts.forEach(a=>{a.isDefault=a.id===current.id});
+   return current;
+ }
  function setDefaultAccount(accounts,accountId){
-   let found=false;accounts.forEach(a=>{a.isDefault=a.id===accountId;if(a.isDefault)found=true});
-   if(!found)throw new Error('حساب الدفع غير موجود');return accounts;
+   const target=(accounts||[]).find(a=>a.id===accountId);
+   if(!target)throw new Error('حساب الدفع غير موجود');
+   if(!target.enabled||target.archived)throw new Error('فعّل الحساب واستعده قبل جعله الافتراضي');
+   accounts.forEach(a=>{a.isDefault=a.id===accountId});
+   return accounts;
  }
  function paymentRequest(familyId,plan,months,now=Date.now(),opts={}){
    if(!PLANS[plan])throw new Error('باقة غير صالحة');
@@ -129,6 +232,8 @@ const FPCore=(()=>{
  }
  function approvePayment(family,request,now=Date.now(),invoices){
    if(request.status!=='pending')throw new Error('الطلب ليس بانتظار الاعتماد');
+   if(family&&family.archived)throw new Error('المشترك مؤرشف؛ استعده قبل اعتماد دفعه');
+   if(family&&family.blocked)throw new Error('المشترك محظور؛ فك الحظر قبل اعتماد دفعه');
    const base=Math.max(now,family.subscription&&family.subscription.endsAt||0,family.trialEndsAt||0);
    request.status='approved';request.approvedAt=now;
    family.subscription={plan:request.plan,status:'active',startsAt:now,endsAt:base+request.months*30*DAY,autoRenew:true};
@@ -178,7 +283,56 @@ const FPCore=(()=>{
  // مدير المنصة يرى بيانات الاشتراك فقط، ولا يمرر أي محتوى عائلي
  function subscriptionSummary(family,memberCount,now=Date.now()){
    const s=subscriptionState(family,now);
-   return{familyId:family.id,familyName:family.name,state:s.state,plan:s.plan,endsAt:s.endsAt,memberCount,createdAt:family.createdAt};
+   return{familyId:family.id,familyName:family.name,state:s.state,stateLabel:SUBSCRIBER_STATES[s.state]||s.state,
+     plan:s.plan,endsAt:s.endsAt,autoRenew:s.autoRenew,blocked:s.blocked,blockReason:s.blockReason,
+     archived:s.archived,memberCount,createdAt:family.createdAt};
+ }
+ // إدارة المشتركين للمالك: اشتراك وتواصل رب الأسرة وفواتيره فقط، بلا أي محتوى عائلي
+ function subscriberSummary(family,users=[],payments=[],invoices=[],now=Date.now()){
+   const members=(users||[]).filter(u=>u.familyId===family.id);
+   const head=members.find(u=>u.role==='owner')||null;
+   const ownPayments=(payments||[]).filter(p=>p.familyId===family.id);
+   const ownInvoices=(invoices||[]).filter(i=>i.familyId===family.id);
+   const pending=ownPayments.filter(p=>p.status==='pending');
+   const paid=ownInvoices.filter(i=>i.status==='paid'&&!i.archived);
+   return{...subscriptionSummary(family,members.length,now),
+     headId:head?head.id:null,headName:head?clean(head.name):'',headMobile:head?normalizeSaudiMobile(head.mobile)||clean(head.mobile):'',
+     headEmail:head?clean(head.email).toLowerCase():'',
+     pendingCount:pending.length,pendingAmount:money(pending.reduce((s,p)=>s+Number(p.amount||0),0)),
+     invoiceCount:ownInvoices.length,paidInvoiceCount:paid.length,
+     paidTotal:money(paid.reduce((s,i)=>s+Number(i.total||0),0)),
+     cancelledInvoiceCount:ownInvoices.filter(i=>i.status==='cancelled').length,
+     trialEndsAt:family.trialEndsAt||null};
+ }
+ function subscriberSummaries(db,now=Date.now()){
+   return(db.families||[]).map(f=>subscriberSummary(f,db.users||[],db.payments||[],db.invoices||[],now));
+ }
+ function filterSubscribers(list=[],query='',state='all'){
+   const q=clean(query).toLowerCase(),digits=q.replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g,'');
+   return list.filter(r=>{
+     if(state&&state!=='all'&&r.state!==state)return false;
+     if(!q)return true;
+     const hay=[r.familyName,r.headName,r.headEmail,r.headMobile].join(' ').toLowerCase();
+     return hay.includes(q)||(digits&&String(r.headMobile||'').includes(digits));
+   });
+ }
+ function invoiceSummary(invoices=[]){
+   const paid=invoices.filter(i=>i.status==='paid'&&!i.archived);
+   const cancelled=invoices.filter(i=>i.status==='cancelled');
+   return{count:invoices.length,paidCount:paid.length,paidTotal:money(paid.reduce((s,i)=>s+Number(i.total||0),0)),
+     cancelledCount:cancelled.length,cancelledTotal:money(cancelled.reduce((s,i)=>s+Number(i.total||0),0)),
+     taxTotal:money(paid.reduce((s,i)=>s+Number(i.taxAmount||0),0))};
+ }
+ function filterInvoices(invoices=[],families=[],opts={}){
+   const q=clean(opts.query).toLowerCase();
+   const names=new Map((families||[]).map(f=>[f.id,clean(f.name)]));
+   return[...(invoices||[])].sort((a,b)=>(b.issuedAt||0)-(a.issuedAt||0)).filter(i=>{
+     if(opts.familyId&&opts.familyId!=='all'&&i.familyId!==opts.familyId)return false;
+     if(opts.status&&opts.status!=='all'&&i.status!==opts.status)return false;
+     if(!q)return true;
+     return[i.number,names.get(i.familyId),i.couponCode,PLANS[i.plan]&&PLANS[i.plan].name]
+       .join(' ').toLowerCase().includes(q);
+   });
  }
 
  function normalizeSaudiMobile(v){let d=String(v||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g,'');if(d.startsWith('966'))d='0'+d.slice(3);if(d.startsWith('5')&&d.length===9)d='0'+d;return /^05\d{8}$/.test(d)?d:null}
@@ -453,6 +607,9 @@ const FPCore=(()=>{
    db.pricing={...defaultPricing(),...(db.pricing||{})};
    db.pricing.plans={...defaultPricing().plans,...((db.pricing&&db.pricing.plans)||{})};
    db.adBanner=normalizeAdBanner(db.adBanner);
+   db.paymentAccounts=db.paymentAccounts.map(a=>({...a,kind:paymentAccountKind(a),
+     initials:a.initials||accountInitials(a.provider)}));
+   ensureDefaultAccount(db.paymentAccounts);
    if(db.admin!==null&&(!db.admin||typeof db.admin!=='object'||!clean(db.admin.email)||!clean(db.admin.passHash)))
      throw new Error('حساب مدير المنصة في النسخة الاحتياطية غير صالح');
    const familyIds=new Set(db.families.map(f=>f&&f.id));
@@ -531,6 +688,6 @@ const FPCore=(()=>{
  // إعادة ضبط المنصة للمالك: كل بيانات المنصة والعائلات، ويبقى حساب مدير المنصة وحده للدخول
  function resetPlatformData(db){return defaultDB(normalizeDB(db).admin)}
  function scoped(items,user){return items.filter(x=>canAccessFamily(user,x.familyId)&&!x.archived)}
- return{VERSION,THEMES,PLANS,ROLES,FAMILY_ROLES,AGE_BANDS,READY_TASKS,TASK_STATUSES,DAY,isHead,isParent,isChildRole,headHasFullAuthority,normalizeName,ownerOf,childFirstName,displayName,memberNameForRole,validateMemberName,parseDate,todayRiyadh,validBirthDate,ageFromBirthDate,formatAge,ageBand,readyTasksFor,readyTaskById,validateFamilyMemberInput,buildFamilyMember,canHeadCorrectMember,applyMemberCorrection,applyMemberContactUpdate,canSeeBirthDate,whatsappPhone,whatsappLink,memberWhatsappMessage,taskStatus,canAssignTask,buildAssignedTask,canViewTask,canClaimTask,canApproveTask,transitionTask,taskPointsInMonth,taskWhatsappMessage,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
+ return{VERSION,THEMES,PLANS,COUPON_PLANS,PAYMENT_ACCOUNT_KINDS,SUBSCRIBER_STATES,ROLES,FAMILY_ROLES,AGE_BANDS,READY_TASKS,TASK_STATUSES,DAY,isHead,isParent,isChildRole,headHasFullAuthority,normalizeName,ownerOf,childFirstName,displayName,memberNameForRole,validateMemberName,parseDate,todayRiyadh,validBirthDate,ageFromBirthDate,formatAge,ageBand,readyTasksFor,readyTaskById,validateFamilyMemberInput,buildFamilyMember,canHeadCorrectMember,applyMemberCorrection,applyMemberContactUpdate,canSeeBirthDate,whatsappPhone,whatsappLink,memberWhatsappMessage,taskStatus,canAssignTask,buildAssignedTask,canViewTask,canClaimTask,canApproveTask,transitionTask,taskPointsInMonth,taskWhatsappMessage,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,paymentAccountKind,validatePaymentAccount,createPaymentAccount,updatePaymentAccount,payableAccounts,ensureDefaultAccount,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,subscriberSummary,subscriberSummaries,filterSubscribers,invoiceSummary,filterInvoices,blockFamily,unblockFamily,archiveFamily,restoreFamily,activateSubscription,suspendSubscription,resumeSubscription,extendTrial,setAutoRenew,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
 })();
 if(typeof module!=='undefined')module.exports=FPCore;

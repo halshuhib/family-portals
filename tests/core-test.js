@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.7'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.8'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -218,5 +218,113 @@ t('واجهة إدخال الأفراد والمهام الجاهزة وتغيي
  assert.ok(app.includes('مهام جاهزة لعمر'));assert.ok(app.includes('أو مهمة خاصة تضيفها لهذا الفرد'));
  assert.ok(app.includes('تكليف'));assert.ok(app.includes('غيّر كلمة المرور المؤقتة'));
  assert.ok(app.includes('رب الأسرة ولك كامل الصلاحية'))});
+
+// v0.3.8: إدارة مشتركين وفواتيرهم وحسابات بنكية ومحافظ وكود جميع الباقات
+t('كود خصم لجميع الباقات يعمل في أي باقة',()=>{
+ const all=C.createCoupon({code:'ALL10',plan:'all',percent:10,durationDays:30},now);
+ assert.equal(C.COUPON_PLANS.all.name,'جميع الباقات');
+ for(const plan of Object.keys(C.PLANS)){
+  assert.equal(C.couponState(all,plan,now),'active');
+  assert.equal(C.applyCoupon([all],'ALL10',plan,200,now).total,180);
+  assert.equal(C.visibleCoupons([all],plan,now).length,1);
+ }
+ const one=C.createCoupon({code:'ONE10',plan:'basic',percent:10,durationDays:30},now);
+ assert.throws(()=>C.applyCoupon([one],'ONE10','family',200,now));
+ assert.throws(()=>C.createCoupon({code:'X',plan:'nope',percent:10,durationDays:30},now))});
+t('حظر المشترك يوقف الدخول والتعديل وفكه يعيده',()=>{
+ const f={id:'fb',name:'محظورة',trialEndsAt:C.trialEnd(now)};
+ C.blockFamily(f,'مراجعة',now);
+ let st=C.subscriptionState(f,now);
+ assert.equal(st.state,'blocked');assert.equal(st.canLogin,false);assert.equal(st.canEdit,false);
+ assert.equal(st.blockReason,'مراجعة');
+ assert.throws(()=>C.activateSubscription(f,'family',now));
+ assert.throws(()=>C.approvePayment(f,{status:'pending',plan:'family',months:12},now,[]));
+ C.unblockFamily(f,now+1);st=C.subscriptionState(f,now+1);
+ assert.equal(st.state,'trial');assert.equal(st.canLogin,true);assert.equal(st.canEdit,true)});
+t('أرشفة المشترك واستعادته دون حذف',()=>{
+ const f={id:'fa',name:'مؤرشفة',trialEndsAt:C.trialEnd(now),subscription:{plan:'basic',status:'active',endsAt:now+30*C.DAY}};
+ C.archiveFamily(f,now);
+ assert.equal(C.subscriptionState(f,now).state,'archived');
+ assert.equal(C.subscriptionState(f,now).canLogin,false);
+ assert.throws(()=>C.blockFamily(f,'',now));
+ C.restoreFamily(f,now+1);
+ assert.equal(C.subscriptionState(f,now+1).state,'active')});
+t('تفعيل وتمديد وإيقاف وإعادة تفعيل اشتراك المشترك',()=>{
+ const f={id:'fs',name:'مشترك',trialEndsAt:C.trialEnd(now)};
+ const sub=C.activateSubscription(f,'extended',now);
+ assert.equal(sub.plan,'extended');assert.equal(sub.endsAt,C.trialEnd(now)+360*C.DAY);
+ assert.equal(C.subscriptionState(f,now).state,'active');
+ C.suspendSubscription(f,now+1);
+ assert.equal(C.subscriptionState(f,now+1).state,'suspended');
+ assert.equal(C.subscriptionState(f,now+1).canEdit,false);
+ assert.equal(C.subscriptionState(f,now+1).canLogin,true);
+ C.resumeSubscription(f,now+2);
+ assert.equal(C.subscriptionState(f,now+2).state,'active');
+ C.setAutoRenew(f,false);assert.equal(f.subscription.autoRenew,false);
+ assert.throws(()=>C.activateSubscription(f,'family',now,{months:1}))});
+t('تمديد تجربة المشترك بحدود واضحة',()=>{
+ const f={id:'ft',name:'تجربة',trialEndsAt:now-1};
+ assert.equal(C.extendTrial(f,14,now),now+14*C.DAY);
+ assert.equal(C.subscriptionState(f,now).state,'trial');
+ assert.throws(()=>C.extendTrial(f,0,now));assert.throws(()=>C.extendTrial(f,91,now))});
+t('حسابات بنكية ومحافظ رقمية بأنواعها والافتراضي أولًا',()=>{
+ const wallet=C.createPaymentAccount({kind:'wallet',provider:'برق',holder:'حسين',identifier:'0500000000'},now);
+ const bank=C.createPaymentAccount({kind:'bank',provider:'مصرف الراجحي',holder:'حسين',identifier:'SA0000000000000000000000',isDefault:true},now+1);
+ assert.equal(C.PAYMENT_ACCOUNT_KINDS[wallet.kind],'محفظة رقمية');
+ assert.equal(C.PAYMENT_ACCOUNT_KINDS[bank.kind],'حساب بنكي');
+ assert.deepEqual(C.payableAccounts([wallet,bank]).map(a=>a.provider),['مصرف الراجحي','برق']);
+ assert.ok(C.validatePaymentAccount({kind:'bank',provider:'بنك',holder:'حسين',identifier:'SA123'}));
+ assert.ok(C.validatePaymentAccount({kind:'wallet',provider:'محفظة',holder:'حسين',identifier:'05123'}));
+ assert.ok(C.validatePaymentAccount({kind:'card',provider:'بطاقة',holder:'حسين',identifier:'1'}));
+ const legacy=C.normalizeDB({...C.defaultDB(),paymentAccounts:[{id:'old',provider:'STCPay',holder:'حسين',identifier:'0500000000',enabled:true,archived:false,createdAt:now}]});
+ assert.equal(legacy.paymentAccounts[0].kind,'wallet');assert.equal(legacy.paymentAccounts[0].isDefault,true)});
+t('تعديل حساب دفع وتعطيل الافتراضي يرقّي التالي',()=>{
+ const a=C.createPaymentAccount({kind:'wallet',provider:'برق',holder:'حسين',identifier:'0500000000',isDefault:true},now);
+ const b=C.createPaymentAccount({kind:'bank',provider:'بنك الإنماء',holder:'حسين',identifier:'123456789',enabled:true},now+1);
+ const accounts=[a,b];
+ C.updatePaymentAccount(accounts,b.id,{kind:'bank',provider:'بنك الإنماء',holder:'حسين الشهيب',identifier:'SA1111111111111111111111'},now+2);
+ assert.equal(b.holder,'حسين الشهيب');assert.equal(b.updatedAt,now+2);
+ a.enabled=false;C.ensureDefaultAccount(accounts);
+ assert.equal(a.isDefault,false);assert.equal(b.isDefault,true);
+ assert.deepEqual(C.payableAccounts(accounts).map(x=>x.id),[b.id]);
+ assert.throws(()=>C.setDefaultAccount(accounts,a.id))});
+t('ملخص مشترك للمالك بتواصل وفواتير بلا محتوى عائلي',()=>{
+ const db=backupDb();db.items[0].title='سر عائلي';
+ db.invoices=[{id:'inv1',number:'INV-00001',familyId:'f1',plan:'family',status:'paid',total:299,taxAmount:0,issuedAt:now},
+  {id:'inv2',number:'INV-00002',familyId:'f1',plan:'family',status:'cancelled',total:299,taxAmount:0,issuedAt:now}];
+ db.payments.push({id:'p2',familyId:'f1',amount:299,status:'pending'});
+ const rows=C.subscriberSummaries(db,now),r=rows.find(x=>x.familyId==='f1');
+ assert.equal(r.headName,'رب أول');assert.equal(r.headMobile,'0500000001');
+ assert.equal(r.pendingCount,1);assert.equal(r.paidInvoiceCount,1);assert.equal(r.paidTotal,299);
+ assert.equal('items' in r,false);assert.equal(JSON.stringify(r).includes('سر عائلي'),false);
+ assert.equal(C.filterSubscribers(rows,'0500000001','all').length,1);
+ assert.equal(C.filterSubscribers(rows,'','active').length,1);
+ assert.equal(C.filterSubscribers(rows,'رب ثان','trial').length,1)});
+t('تصفية فواتير المشتركين وملخصها',()=>{
+ const invoices=[{id:'i1',number:'INV-00001',familyId:'f1',plan:'basic',status:'paid',total:115,taxAmount:15,issuedAt:now},
+  {id:'i2',number:'INV-00002',familyId:'f2',plan:'family',status:'cancelled',total:200,taxAmount:0,issuedAt:now+1,couponCode:'ALL10'}];
+ const fams=[{id:'f1',name:'عائلة أولى'},{id:'f2',name:'عائلة ثانية'}];
+ assert.equal(C.filterInvoices(invoices,fams,{familyId:'f1'}).length,1);
+ assert.equal(C.filterInvoices(invoices,fams,{status:'cancelled'}).length,1);
+ assert.equal(C.filterInvoices(invoices,fams,{query:'all10'}).length,1);
+ assert.equal(C.filterInvoices(invoices,fams,{query:'ثانية'}).length,1);
+ const sum=C.invoiceSummary(invoices);
+ assert.equal(sum.paidTotal,115);assert.equal(sum.cancelledTotal,200);assert.equal(sum.taxTotal,15)});
+t('صفحات المالك المستقلة وكود جميع الباقات في الواجهة',()=>{
+ const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ const admin=app.slice(app.indexOf('function renderAdmin()'),app.indexOf('function stateBadge('));
+ assert.ok(admin.includes("['members','إدارة المشتركين']"));
+ assert.ok(admin.includes("['invoices','فواتير المشتركين']"));
+ assert.ok(admin.includes("['accounts','حساباتي البنكية ومحافظي']"));
+ assert.ok(app.includes('function renderMembers()'));assert.ok(app.includes('حظر المشترك'));
+ assert.ok(app.includes('فك الحظر'));assert.ok(app.includes('تفعيل / تمديد سنة'));
+ assert.ok(app.includes('function renderInvoicesPage()'));assert.ok(app.includes('تنزيل الفاتورة'));
+ assert.ok(app.includes('function renderAccountsPage()'));assert.ok(app.includes('محفظة رقمية'));
+ assert.ok(app.includes('حساب بنكي'));assert.ok(app.includes('الافتراضي — يظهر أولًا ومختارًا'));
+ assert.ok(admin.includes('<option value="all">جميع الباقات</option>'));
+ assert.ok(admin.includes('باقة ${pl.name} فقط'));
+ const finance=app.slice(app.indexOf('function renderFinance()'),app.indexOf('async function addAccount()'));
+ assert.ok(!finance.includes('id="accProvider"'));assert.ok(!finance.includes('<h2>الفواتير</h2>'));
+ assert.ok(finance.includes("adminTab='invoices'"));assert.ok(finance.includes("adminTab='accounts'"))});
 
 console.log(`\n${n}/${n} ناجحة`);

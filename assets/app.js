@@ -7,9 +7,11 @@ DB=Object.assign({families:[],users:[],items:[],invites:[],payments:[],admin:nul
 DB.pricing=Object.assign(FPCore.defaultPricing(),DB.pricing||{});
 DB.pricing.plans=Object.assign(FPCore.defaultPricing().plans,(DB.pricing&&DB.pricing.plans)||{});
 DB.adBanner=FPCore.normalizeAdBanner(DB.adBanner);
+DB.paymentAccounts=DB.paymentAccounts.map(a=>({...a,kind:FPCore.paymentAccountKind(a),initials:a.initials||FPCore.accountInitials(a.provider)}));
+FPCore.ensureDefaultAccount(DB.paymentAccounts);
 FPCore.expirePaymentRequests(DB.payments);
 let session=null;try{session=JSON.parse(sessionStorage.getItem('fpc-session')||'null')}catch(e){sessionStorage.removeItem('fpc-session')}
-let tab='today';let adminTab='subs';let checkout={plan:'family',coupon:'',applied:null};
+let tab='today';let adminTab='members';let memberQuery='';let memberState='all';let invoiceFamily='all';let invoiceStatus='all';let invoiceQuery='';let editingAccountId='';let checkout={plan:'family',coupon:'',applied:null};
 let lastWhatsApp=null;let taskAssigneeId='';let selectedReadyTaskId='';
 const save=()=>localStorage.setItem(KEY,JSON.stringify(DB));
 async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -69,7 +71,7 @@ async function handleRestoreFile(input,scope){
   if(scope==='platform'){
    const b=FPCore.parsePlatformBackup(text),d=b.data;
    if(!await confirmBox(`تحذير استعادة نسخة المنصة: سيُستبدل كل ما في المنصة الآن بنسخة «${file.name}» المؤرخة ${b.exportedAt||'--'}، وفيها ${d.families.length} عائلة و${d.users.length} حساب و${d.invoices.length} فاتورة. ستسجل خروجك بعدها لتدخل بحساب مدير المنصة في النسخة. هل تؤكد الاستعادة؟`))return;
-   DB=d;save();session=null;sessionStorage.removeItem('fpc-session');adminTab='subs';render();
+   DB=d;save();session=null;sessionStorage.removeItem('fpc-session');adminTab='members';render();
    alert('استُعيدت نسخة المنصة كاملة. ادخل الآن بحساب مدير المنصة الذي كان في النسخة.');
   }else{
    const u=me();if(!u||u.role!=='owner')throw new Error('استعادة نسخة العائلة بيد رب الأسرة فقط');
@@ -87,7 +89,7 @@ async function resetData(scope){
   if(scope==='platform'){
    if(!(session&&session.kind==='admin'))return alert('إعادة ضبط المنصة بيد مدير المنصة فقط.');
    if(!await confirmBox(`تحذير إعادة ضبط المنصة: ستُمسح كل العائلات (${DB.families.length}) والحسابات والباقات وأكواد الخصم والإدارة المالية وحسابات الدفع والبنر الإعلاني، ويبقى حساب مدير المنصة وحده. لا تراجع بعدها إلا بنسخة احتياطية. هل تؤكد إعادة الضبط؟`))return;
-   DB=FPCore.resetPlatformData(DB);save();adminTab='subs';render();
+   DB=FPCore.resetPlatformData(DB);save();adminTab='members';render();
    alert('أُعيد ضبط بيانات المنصة، وبقي حساب مدير المنصة للدخول.');
   }else{
    const u=me();if(!u||u.role!=='owner')return alert('إعادة ضبط بيانات العائلة بيد رب الأسرة فقط.');
@@ -117,11 +119,20 @@ function render(){
  const logoutBtn=$('#logout');
  logoutBtn.hidden=!validSession;
  logoutBtn.style.display=validSession?'':'none';
- $('#who').textContent=u?`${displayMember(u)} — ${roleName[u.role]||u.role}`:admin?'مدير المنصة — الاشتراكات فقط':'';
+ $('#who').textContent=u?`${displayMember(u)} — ${roleName[u.role]||u.role}`:admin?'مدير المنصة — إدارة المشتركين والاشتراكات فقط':'';
  if(admin)return renderAdmin();
  if(!u)return renderAuth();
- if(u.mustChangePassword)return renderChangeTempPassword(u);
  const f=myFamily(),st=FPCore.subscriptionState(f);
+ if(!st.canLogin){
+  $('#app').innerHTML=`<div class="card"><h2>${st.state==='archived'?'حساب عائلتك مؤرشف':'حساب عائلتك محظور'}</h2>
+  <p>${st.state==='archived'
+   ?'أرشف مدير المنصة حساب عائلتك، فلا يمكن دخول أفرادها الآن. بيانات عائلتك محفوظة ولم تُحذف.'
+   :'حظر مدير المنصة حساب عائلتك، فلا يمكن دخول أفرادها الآن. بيانات عائلتك محفوظة ولم تُحذف.'}</p>
+  ${st.blockReason?`<p>سبب الحظر: <b>${esc(st.blockReason)}</b></p>`:''}
+  <p>تواصل مع إدارة البوابة لمراجعة الحساب، ثم سجّل خروجك من الزر أعلى الصفحة.</p></div>`;
+  return;
+ }
+ if(u.mustChangePassword)return renderChangeTempPassword(u);
  const items=FPCore.scoped(DB.items,u);
  const list=(kind)=>items.filter(i=>i.kind===kind);
  const row=i=>`<li>${esc(i.title)} ${i.when?`<span class="badge">${esc(i.when)}</span>`:''} <span class="badge">${esc(i.status||'')}</span>
@@ -129,10 +140,10 @@ function render(){
  const section=(kind,title)=>`<div class="card"><h2>${title}</h2>
    ${list(kind).length?`<ul>${list(kind).map(row).join('')}</ul>`:'<p class="empty">لا عناصر بعد — --</p>'}
    ${st.canEdit?`<input id="new-${kind}" placeholder="عنوان جديد"><input id="when-${kind}" placeholder="الموعد أو ملاحظة (اختياري)">
-   <button onclick="addItem('${kind}')">إضافة</button>`:'<p class="err">انتهت التجربة: الاطلاع والتصدير متاحان، والتعديل موقوف حتى الترقية.</p>'}</div>`;
+   <button onclick="addItem('${kind}')">إضافة</button>`:'<p class="err">التعديل موقوف في حالتك الحالية؛ الاطلاع والتصدير متاحان، وجدّد أو رقِّ من تبويب الباقات.</p>'}</div>`;
  let body='';
  if(tab==='today')body=`<div class="card"><h2>لوحة اليوم — ${esc(f.name)}</h2>
-   <p>الحالة: <b>${st.state==='trial'?'تجربة مجانية':st.state==='active'?'اشتراك فعّال':'منتهية'}</b>
+   <p>الحالة: <b>${FPCore.SUBSCRIBER_STATES[st.state]||st.state}</b>
    ${st.plan?`— باقة ${FPCore.PLANS[st.plan].name}`:''} — تنتهي ${fmt(st.endsAt)}</p>
    <p>مهام: ${list('task').length} · مقاضي: ${list('shopping').length} · مواعيد: ${list('appointment').length}</p></div>
    ${renderTasks(u,f,st,true)}`;
@@ -242,7 +253,7 @@ function renderAuth(){
   <button class="ghost" type="submit">انضمام</button><p id="invMsg"></p></form></div>
 
  <form class="card admin-box" id="admin" onsubmit="event.preventDefault();${DB.admin?'adminLogin':'adminSetup'}()"><h2>مدير المنصة — دخول حسين كمالك للبوابة</h2>
-  <p>${DB.admin?'حساب المدير مضبوط على هذا الجهاز: ادخل ببريده وكلمة مروره.':'أول مرة على هذا الجهاز: أنشئ حساب مدير المنصة ببريدك وكلمة مرور تختارها، ثم يصبح هذا النموذج دخولًا للمدير.'} يرى الاشتراكات وطلبات الدفع فقط، ولا يرى محتوى أي عائلة. يمكنك استعمال بريدك نفسه لمدير المنصة ولتسجيلك كرب أسرة، فهما حسابان منفصلان في التجربة المغلقة، وحساب المدير محلي في متصفح هذا الجهاز حتى ربط Firebase.</p>
+  <p>${DB.admin?'حساب المدير مضبوط على هذا الجهاز: ادخل ببريده وكلمة مروره.':'أول مرة على هذا الجهاز: أنشئ حساب مدير المنصة ببريدك وكلمة مرور تختارها، ثم يصبح هذا النموذج دخولًا للمدير.'} يدير المشتركين والاشتراكات وفواتيرهم وحساباته البنكية ومحافظه، ولا يرى محتوى أي عائلة. يمكنك استعمال بريدك نفسه لمدير المنصة ولتسجيلك كرب أسرة، فهما حسابان منفصلان في التجربة المغلقة، وحساب المدير محلي في متصفح هذا الجهاز حتى ربط Firebase.</p>
   <label>بريد المدير</label><input id="admEmail" type="email">${pwField('admPass','كلمة المرور','current-password')}
   <button class="warn" type="submit">${DB.admin?'دخول المدير':'إعداد مدير المنصة أول مرة'}</button>
   <p id="admMsg"></p></form>
@@ -272,12 +283,19 @@ async function login(){
  const ident=FPCore.clean($('#loginId').value),mobile=FPCore.normalizeSaudiMobile(ident),passHash=await hash($('#loginPass').value);
  // دخول موحّد: بريد مدير المنصة وكلمة مروره يدخلان كمالك من النموذج نفسه
  if(DB.admin&&DB.admin.email===ident.toLowerCase()&&DB.admin.passHash===passHash){
-  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='subs';render();return;
+  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='members';render();return;
  }
  const u=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===ident.toLowerCase()||(mobile&&FPCore.normalizeSaudiMobile(x.mobile)===mobile));
  if(!u||u.passHash!==passHash){
   const none=!DB.users.length&&!DB.admin;
   $('#loginMsg').innerHTML='<span class="err">'+(none?'لا يوجد أي حساب على هذا الجهاز بعد، لا كمالك ولا كرب أسرة. أنشئهما أول مرة من بطاقتي «مدير المنصة» و«تسجيل رب أسرة» في هذه الصفحة.':!u?'لا حساب رب أسرة بهذا الجوال أو البريد على هذا الجهاز. إن لم تسجل هنا من قبل فابدأ من «تسجيل رب أسرة»، وإن كنت تدخل كمالك فاستعمل بريد المدير الذي ضبطته هنا.':'كلمة المرور غير صحيحة لهذا الحساب على هذا الجهاز. تحقق منها وحاول مرة أخرى.')+'</span>';
+  $('#loginMsg').scrollIntoView({behavior:'smooth',block:'center'});return;
+ }
+ const famState=FPCore.subscriptionState(DB.families.find(f=>f.id===u.familyId));
+ if(!famState.canLogin){
+  $('#loginMsg').innerHTML='<span class="err">'+(famState.state==='archived'
+   ?'حساب عائلتك مؤرشف من مدير المنصة، فلا يمكن الدخول الآن. بيانات عائلتك محفوظة؛ تواصل مع إدارة البوابة.'
+   :'حساب عائلتك محظور من مدير المنصة، فلا يمكن الدخول الآن. بيانات عائلتك محفوظة'+(famState.blockReason?'؛ سبب الحظر: '+esc(famState.blockReason):'')+'؛ تواصل مع إدارة البوابة.')+'</span>';
   $('#loginMsg').scrollIntoView({behavior:'smooth',block:'center'});return;
  }
  session={kind:'user',id:u.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));tab='today';render();
@@ -291,6 +309,7 @@ async function joinInvite(){
  if(DB.users.some(u=>FPCore.normalizeSaudiMobile(u.mobile)===mobile))return msg.innerHTML='<span class="err">رقم الجوال مسجل ولا يمكن تكراره.</span>';
  if(DB.users.some(u=>u.email===email))return msg.innerHTML='<span class="err">هذا البريد مسجل.</span>';
  const fam=DB.families.find(f=>f.id===inv.familyId),fst=FPCore.subscriptionState(fam);
+ if(!fst.canLogin)return msg.innerHTML='<span class="err">حساب هذه العائلة '+(fst.state==='archived'?'مؤرشف':'محظور')+' من مدير المنصة؛ لا انضمام حتى يفك مدير المنصة الإيقاف.</span>';
  if(!FPCore.planAllows(fst.plan||'family',DB.users.filter(u=>u.familyId===inv.familyId).length+1))
   return msg.innerHTML='<span class="err">بلغت العائلة حد أفراد باقتها؛ يلزم ترقية الباقة قبل انضمام فرد جديد.</span>';
  const user={id:FPCore.id(),familyId:inv.familyId,name,mobile,email,role:inv.role,passHash:await hash(pass)};
@@ -306,7 +325,7 @@ async function adminSetup(){
 async function adminLogin(){
  const email=FPCore.clean($('#admEmail').value).toLowerCase(),passHash=await hash($('#admPass').value);
  if(DB.admin&&DB.admin.email===email&&DB.admin.passHash===passHash){
-  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='subs';render();return;
+  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='members';render();return;
  }
  const owner=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===email&&x.passHash===passHash);
  $('#admMsg').innerHTML='<span class="err">'+(!DB.admin?'حساب مدير المنصة غير مضبوط على هذا الجهاز بعد؛ اضغط «إعداد مدير المنصة أول مرة».':owner?'هذه بيانات حسابك كرب أسرة، لا حساب المالك. ادخل بها من بطاقة «تسجيل الدخول»، أو استعمل بريد المدير وكلمة مروره هنا.':'بريد المدير أو كلمة مروره غير صحيحة على هذا الجهاز. تحقق من البريد الذي ضبطت به المدير هنا.')+'</span>';
@@ -314,17 +333,12 @@ async function adminLogin(){
 }
 function renderAdmin(){
  FPCore.expirePaymentRequests(DB.payments);
- const nav=[['subs','الاشتراكات'],['pricing','لوحة تحكم الباقات'],['coupons','أكواد الخصم'],['finance','الإدارة المالية'],['banner','البنر الإعلاني'],['backup','النسخة الاحتياطية']]
+ const nav=[['members','إدارة المشتركين'],['invoices','فواتير المشتركين'],['accounts','حساباتي البنكية ومحافظي'],['pricing','لوحة تحكم الباقات'],['coupons','أكواد الخصم'],['finance','الإدارة المالية'],['banner','البنر الإعلاني'],['backup','النسخة الاحتياطية']]
   .map(([k,t])=>`<button class="${adminTab===k?'on':''}" onclick="adminTab='${k}';render()">${t}</button>`).join('');
  let body='';
- if(adminTab==='subs'){
-  const rows=DB.families.map(f=>FPCore.subscriptionSummary(f,DB.users.filter(u=>u.familyId===f.id).length));
-  body=`<div class="card"><h2>اشتراكات العائلات</h2>
-  ${rows.length?`<ul>${rows.map(r=>`<li>${esc(r.familyName)} — ${r.state} ${r.plan?'· '+FPCore.PLANS[r.plan].name:''} · ${r.memberCount} أفراد · تنتهي ${fmt(r.endsAt)}</li>`).join('')}</ul>`:'<p class="empty">لا عائلات بعد — --</p>'}
-  <p><small>لا يظهر هنا أي محتوى عائلي: لا مهام ولا مقاضي ولا مواعيد ولا بيانات أبناء.</small></p></div>
-  <div class="card"><h2>طلبات دفع بانتظار الاعتماد</h2>${pendingPaymentsHtml()}
-  <p class="err">لا اعتماد ولا قبض قبل الحسم النظامي؛ هذه الشاشة لاختبار الدورة في التجربة المغلقة فقط.</p></div>`;
- }
+ if(adminTab==='members')body=renderMembers();
+ if(adminTab==='invoices')body=renderInvoicesPage();
+ if(adminTab==='accounts')body=renderAccountsPage();
  if(adminTab==='pricing'){
   body=`<div class="card"><h2>لوحة تحكم الباقات — الاشتراك السنوي فقط</h2>
   <p>أدخل <b>السعر السنوي فقط</b> لكل باقة؛ تظهر الأسعار في الصفحة الرئيسية فور الحفظ، والإدارة المالية تقرأها للفوترة دون تحرير. اترك السعر فارغًا إن لم يُحسم بعد فيظهر «--» دون سعر وهمي.</p>
@@ -339,14 +353,14 @@ function renderAdmin(){
  }
  if(adminTab==='coupons'){
   body=`<div class="card"><h2>أكواد خصم الاشتراك السنوي</h2>
-  <p>الكود لباقة واحدة ولا يعمل في غيرها، ومدته بالأيام ولا تقل عن 5. الافتراضي للمشترك «بلا خصم»، والكود المخفي يعمل بالكتابة اليدوية فقط ولا يظهر في القائمة.</p>
+  <p>الكود إما لباقة محددة فلا يعمل في غيرها، أو لجميع الباقات فيعمل في أي باقة. مدته بالأيام ولا تقل عن 5. الافتراضي للمشترك «بلا خصم»، والكود المخفي يعمل بالكتابة اليدوية فقط ولا يظهر في القائمة.</p>
   <label>الكود</label><input id="cpCode" placeholder="مثال: FAMILY10">
-  <label>الباقة</label><select id="cpPlan">${Object.entries(FPCore.PLANS).map(([k,pl])=>`<option value="${k}">${pl.name}</option>`).join('')}</select>
+  <label>يطبق الكود على</label><select id="cpPlan"><option value="all">جميع الباقات</option>${Object.entries(FPCore.PLANS).map(([k,pl])=>`<option value="${k}">باقة ${pl.name} فقط</option>`).join('')}</select>
   <label>نسبة الخصم ٪</label><input id="cpPercent" type="number" min="1" max="90">
   <label>مدة الكود (أيام، 5 فأكثر)</label><input id="cpDays" type="number" min="5" value="30">
   <label><input type="checkbox" id="cpHidden" style="width:auto"> كود مخفي (بالكتابة اليدوية فقط)</label>
   <button onclick="addCoupon()">إنشاء الكود</button><p id="cpMsg"></p>
-  <h3>الأكواد</h3>${DB.coupons.length?`<ul>${DB.coupons.map(c=>`<li><b>${esc(c.code)}</b> — ${FPCore.PLANS[c.plan].name} · خصم ${c.percent}٪ · ${c.hidden?'مخفي':'ظاهر'} · ينتهي ${fmt(c.expiresAt)} · استُخدم ${c.usedCount||0} ${c.archived?'<span class="badge">مؤرشف</span>':''}
+  <h3>الأكواد</h3>${DB.coupons.length?`<ul>${DB.coupons.map(c=>`<li><b>${esc(c.code)}</b> — ${FPCore.COUPON_PLANS[c.plan]?FPCore.COUPON_PLANS[c.plan].name:'--'} · خصم ${c.percent}٪ · ${c.hidden?'مخفي':'ظاهر'} · ينتهي ${fmt(c.expiresAt)} · استُخدم ${c.usedCount||0} ${c.archived?'<span class="badge">مؤرشف</span>':''}
    <button class="ghost" onclick="toggleCoupon('${c.id}')">${c.archived?'استعادة':'أرشفة'}</button></li>`).join('')}</ul>`:'<p class="empty">لا أكواد بعد — --</p>'}</div>`;
  }
 
@@ -368,12 +382,224 @@ function renderAdmin(){
  if(adminTab==='finance')body=renderFinance();
  $('#app').innerHTML=`<nav>${nav}</nav>${body}`;
 }
-function pendingPaymentsHtml(){
- const pend=DB.payments.filter(p=>p.status==='pending');
+function stateBadge(r){
+ const cls={active:'ok',trial:'',expired:'warn',suspended:'warn',blocked:'danger',archived:'muted'}[r.state]||'';
+ return`<span class="badge ${cls}">${esc(r.stateLabel||FPCore.SUBSCRIBER_STATES[r.state]||r.state)}</span>`;
+}
+function renderMembers(){
+ const all=FPCore.subscriberSummaries(DB);
+ const rows=FPCore.filterSubscribers(all,memberQuery,memberState);
+ const count=st=>all.filter(r=>r.state===st).length;
+ const stat=(t,v)=>`<div class="card fin-card"><h3>${t}</h3><p class="fin-num">${v}</p></div>`;
+ let body=`<div class="card"><h2>إدارة المشتركين</h2>
+ <p>صفحة خاصة بمدير المنصة لإدارة اشتراكات العائلات: تفعيل وتمديد وإيقاف وحظر وفك حظر وأرشفة واستعادة، واعتماد طلبات الدفع. يظهر هنا اشتراك المشترك وتواصل رب أسرته وفواتيره فقط، ولا يظهر أي محتوى عائلي: لا مهام ولا مقاضي ولا مواعيد ولا بيانات أبناء.</p>
+ <div class="grid">${stat('كل المشتركين',all.length)}${stat('اشتراك فعّال',count('active'))}${stat('تجربة مجانية',count('trial'))}
+ ${stat('منتهية أو موقوفة',count('expired')+count('suspended'))}${stat('محظورة',count('blocked'))}${stat('مؤرشفة',count('archived'))}
+ ${stat('طلبات دفع معلقة',all.reduce((s,r)=>s+r.pendingCount,0))}</div>
+ <form class="filter-grid" onsubmit="event.preventDefault();memberQuery=document.getElementById('memberQuery').value;memberState=document.getElementById('memberState').value;render()">
+  <div><label>بحث بالعائلة أو رب الأسرة أو الجوال أو البريد</label><input id="memberQuery" value="${esc(memberQuery)}" placeholder="اكتب للبحث"></div>
+  <div><label>الحالة</label><select id="memberState"><option value="all" ${memberState==='all'?'selected':''}>كل الحالات</option>
+  ${Object.entries(FPCore.SUBSCRIBER_STATES).filter(([k])=>k!=='none').map(([k,t])=>`<option value="${k}" ${memberState===k?'selected':''}>${t}</option>`).join('')}</select></div>
+  <div class="filter-actions"><button type="submit">بحث وتصفية</button>
+  <button type="button" class="ghost" onclick="memberQuery='';memberState='all';render()">عرض الكل</button></div></form></div>
+ <div class="card"><h2>طلبات دفع بانتظار الاعتماد</h2>${pendingPaymentsHtml()}
+ <p class="err">لا اعتماد ولا قبض قبل الحسم النظامي؛ هذه الشاشة لاختبار الدورة في التجربة المغلقة فقط.</p></div>`;
+ if(!rows.length)body+='<div class="card"><p class="empty">لا مشتركين مطابقين — --</p></div>';
+ body+=rows.map(r=>{
+  const f=DB.families.find(x=>x.id===r.familyId);
+  const wa=r.headMobile?FPCore.whatsappLink({mobile:r.headMobile},
+   'السلام عليكم '+r.headName+'، معك إدارة بوابة العائلات بخصوص اشتراك عائلتك.'):null;
+  const planOptions=Object.entries(FPCore.PLANS).map(([k,pl])=>
+   `<option value="${k}" ${r.plan===k||(!r.plan&&k==='family')?'selected':''}>باقة ${pl.name}</option>`).join('');
+  return`<article class="card subscriber-card">
+  <div class="subscriber-head"><div><h3>${esc(r.familyName)}</h3>
+  <p>رب الأسرة: <b>${esc(r.headName||'--')}</b> · الجوال: ${esc(r.headMobile||'--')} · البريد: ${esc(r.headEmail||'--')}</p></div>
+  <div>${stateBadge(r)}${r.plan?` <span class="badge">باقة ${FPCore.PLANS[r.plan].name}</span>`:''}</div></div>
+  <div class="detail-grid">
+   <span>الأفراد<b>${r.memberCount}</b></span><span>ينتهي الاشتراك أو التجربة<b>${fmt(r.endsAt)}</b></span>
+   <span>نهاية التجربة<b>${fmt(r.trialEndsAt)}</b></span><span>تاريخ التسجيل<b>${fmt(r.createdAt)}</b></span>
+   <span>التجديد التلقائي<b>${f.subscription?(r.autoRenew?'مفعّل':'ملغي'):'--'}</b></span>
+   <span>طلبات معلقة<b>${r.pendingCount} · ${moneyFmt(r.pendingAmount)}</b></span>
+   <span>فواتير مدفوعة<b>${r.paidInvoiceCount} · ${moneyFmt(r.paidTotal)}</b></span>
+   <span>كل الفواتير<b>${r.invoiceCount}</b></span>
+  </div>
+  ${r.blocked?`<p class="err">محظور${r.blockReason?' — السبب: '+esc(r.blockReason):''}. لا يدخل أفراد العائلة حتى فك الحظر، وبياناتهم محفوظة.</p>`:''}
+  ${r.archived?'<p class="err">مؤرشف — لا يدخل أفراد العائلة حتى الاستعادة، وبياناتهم محفوظة ولم تُحذف.</p>':''}
+  ${r.pendingCount?`<h4>طلبات دفع هذا المشترك</h4>${pendingPaymentsHtml(r.familyId)}`:''}
+  <div class="control-grid">
+   <div><label>باقة التفعيل أو التمديد السنوي</label><select id="subPlan-${r.familyId}">${planOptions}</select></div>
+   <div><label>سبب الحظر (اختياري، يظهر للعائلة عند الدخول)</label>
+   <input id="blockReason-${r.familyId}" value="${esc(r.blockReason||'')}" placeholder="مثال: بانتظار مراجعة الاشتراك"></div>
+  </div>
+  <div class="row-actions">
+   <button onclick="subscriberAction('${r.familyId}','activate')" ${r.blocked||r.archived?'disabled':''}>تفعيل / تمديد سنة</button>
+   ${r.state==='suspended'
+     ?`<button class="alt" onclick="subscriberAction('${r.familyId}','resume')" ${r.blocked||r.archived?'disabled':''}>إعادة تفعيل الاشتراك</button>`
+     :f.subscription&&f.subscription.endsAt>Date.now()
+       ?`<button class="warn" onclick="subscriberAction('${r.familyId}','suspend')">إيقاف الاشتراك</button>`:''}
+   <button class="ghost" onclick="subscriberAction('${r.familyId}','extendTrial')" ${r.blocked||r.archived?'disabled':''}>تمديد التجربة 14 يومًا</button>
+   ${f.subscription?`<button class="ghost" onclick="subscriberAction('${r.familyId}','autoRenew')">${r.autoRenew?'إلغاء التجديد التلقائي':'تفعيل التجديد التلقائي'}</button>`:''}
+   <button class="alt" onclick="invoiceFamily='${r.familyId}';invoiceStatus='all';invoiceQuery='';adminTab='invoices';render()">فواتير هذا المشترك</button>
+   ${wa?`<a class="btn ghost" href="${esc(wa)}" target="_blank" rel="noopener">واتساب رب الأسرة</a>`:''}
+   ${r.headEmail?`<a class="btn ghost" href="mailto:${esc(r.headEmail)}">بريد رب الأسرة</a>`:''}
+   ${r.blocked
+     ?`<button class="alt" onclick="subscriberAction('${r.familyId}','unblock')">فك الحظر</button>`
+     :r.archived?'':`<button class="warn" onclick="subscriberAction('${r.familyId}','block')">حظر المشترك</button>`}
+   ${r.archived
+     ?`<button class="alt" onclick="subscriberAction('${r.familyId}','restore')">استعادة المشترك</button>`
+     :`<button class="ghost" onclick="subscriberAction('${r.familyId}','archive')">أرشفة المشترك</button>`}
+  </div>
+  <p><small>الحظر والأرشفة يوقفان دخول أفراد العائلة وتعديلهم مع بقاء بياناتهم، ولا حذف في هذه الصفحة. التفعيل اليدوي سنة كاملة من نهاية التجربة أو الاشتراك الحالي أيهما أبعد.</small></p>
+  </article>`;
+ }).join('');
+ return body;
+}
+async function subscriberAction(familyId,action){
+ if(!(session&&session.kind==='admin'))return alert('إدارة المشتركين بيد مدير المنصة فقط.');
+ const f=DB.families.find(x=>x.id===familyId);
+ if(!f)return alert('المشترك غير موجود.');
+ const planEl=document.getElementById('subPlan-'+familyId);
+ const plan=planEl?planEl.value:'family';
+ const reasonEl=document.getElementById('blockReason-'+familyId);
+ const reason=reasonEl?FPCore.clean(reasonEl.value):'';
+ const texts={
+  activate:`تفعيل أو تمديد اشتراك عائلة «${f.name}» باقة ${FPCore.PLANS[plan].name} سنة كاملة؟`,
+  suspend:`إيقاف اشتراك عائلة «${f.name}»؟ سيتوقف التعديل وتبقى البيانات والاطلاع حتى إعادة التفعيل.`,
+  resume:`إعادة تفعيل اشتراك عائلة «${f.name}» حتى نهاية مدته الحالية؟`,
+  extendTrial:`تمديد تجربة عائلة «${f.name}» 14 يومًا؟`,
+  autoRenew:`${f.subscription&&f.subscription.autoRenew!==false?'إلغاء':'تفعيل'} التجديد التلقائي لعائلة «${f.name}»؟`,
+  block:`حظر عائلة «${f.name}»؟ لن يدخل أفرادها البوابة حتى فك الحظر، وبياناتهم محفوظة.${reason?' السبب الظاهر لهم: '+reason:''}`,
+  unblock:`فك حظر عائلة «${f.name}» وإعادة دخول أفرادها بحسب حال اشتراكها؟`,
+  archive:`أرشفة عائلة «${f.name}»؟ لن يدخل أفرادها حتى الاستعادة، وبياناتهم محفوظة ولم تُحذف.`,
+  restore:`استعادة عائلة «${f.name}» من الأرشفة وإعادة دخول أفرادها بحسب حال اشتراكها؟`};
+ if(!await confirmBox(texts[action]||'تنفيذ الإجراء؟'))return;
+ try{
+  if(action==='activate')FPCore.activateSubscription(f,plan);
+  else if(action==='suspend')FPCore.suspendSubscription(f);
+  else if(action==='resume')FPCore.resumeSubscription(f);
+  else if(action==='extendTrial')FPCore.extendTrial(f,14);
+  else if(action==='autoRenew')FPCore.setAutoRenew(f,!(f.subscription&&f.subscription.autoRenew!==false));
+  else if(action==='block')FPCore.blockFamily(f,reason);
+  else if(action==='unblock')FPCore.unblockFamily(f);
+  else if(action==='archive')FPCore.archiveFamily(f);
+  else if(action==='restore')FPCore.restoreFamily(f);
+  else throw new Error('إجراء مشترك غير صالح');
+  save();render();
+  alert('تم تنفيذ الإجراء على عائلة «'+f.name+'». حالتها الآن: '+
+   (FPCore.SUBSCRIBER_STATES[FPCore.subscriptionState(f).state]||'')+'.');
+ }catch(e){alert('تعذر تنفيذ الإجراء: '+e.message)}
+}
+function invoiceRowHtml(i){
+ const f=DB.families.find(x=>x.id===i.familyId);
+ const head=DB.users.find(u=>u.familyId===i.familyId&&u.role==='owner');
+ const acc=DB.paymentAccounts.find(a=>a.id===i.paymentAccountId);
+ return`<li><b>${esc(i.number)}</b> — ${esc(f?f.name:'--')}${head?' · رب الأسرة '+esc(head.name):''}
+ · باقة ${FPCore.PLANS[i.plan]?FPCore.PLANS[i.plan].name:'--'} سنوي · ${moneyFmt(i.total)}
+ ${i.discount?`· السعر ${moneyFmt(i.basePrice)} وخصم ${moneyFmt(i.discount)}${i.couponCode?' بكود '+esc(i.couponCode):''}`:''}
+ ${i.taxAmount?`· منها ضريبة ${moneyFmt(i.taxAmount)} والصافي ${moneyFmt(i.netAmount)}`:'· دون ضريبة'}
+ ${acc?`· إلى ${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(acc)]} ${esc(acc.provider)}`:''}
+ · <b>${i.status==='paid'?'مدفوعة':'ملغاة'}</b> · ${fmt(i.issuedAt)}
+ <button class="ghost" onclick="downloadInvoice('${i.id}')">تنزيل الفاتورة</button></li>`;
+}
+function renderInvoicesPage(){
+ const rows=FPCore.filterInvoices(DB.invoices,DB.families,
+  {familyId:invoiceFamily,status:invoiceStatus,query:invoiceQuery});
+ const sum=FPCore.invoiceSummary(rows);
+ const stat=(t,v)=>`<div class="card fin-card"><h3>${t}</h3><p class="fin-num">${v}</p></div>`;
+ return`<div class="card"><h2>فواتير المشتركين</h2>
+ <p>كل فواتير اشتراكات العائلات السنوية في صفحة واحدة: مدفوعة وملغاة، بالباقة والخصم والضريبة المستخرجة وحساب الدفع. إلغاء طلب يوسم فاتورته ملغاة دون حذف.</p>
+ <div class="grid">${stat('فواتير ظاهرة',sum.count)}${stat('مدفوعة',sum.paidCount+' · '+moneyFmt(sum.paidTotal))}
+ ${stat('ملغاة',sum.cancelledCount+' · '+moneyFmt(sum.cancelledTotal))}${stat('ضريبة مستخرجة',moneyFmt(sum.taxTotal))}</div>
+ <form class="filter-grid" onsubmit="event.preventDefault();invoiceFamily=document.getElementById('invFamily').value;invoiceStatus=document.getElementById('invStatus').value;invoiceQuery=document.getElementById('invQuery').value;render()">
+  <div><label>المشترك</label><select id="invFamily"><option value="all" ${invoiceFamily==='all'?'selected':''}>كل المشتركين</option>
+  ${DB.families.map(f=>`<option value="${f.id}" ${invoiceFamily===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
+  <div><label>حالة الفاتورة</label><select id="invStatus">
+   <option value="all" ${invoiceStatus==='all'?'selected':''}>كل الحالات</option>
+   <option value="paid" ${invoiceStatus==='paid'?'selected':''}>مدفوعة</option>
+   <option value="cancelled" ${invoiceStatus==='cancelled'?'selected':''}>ملغاة</option></select></div>
+  <div><label>بحث برقم الفاتورة أو العائلة أو الكود</label><input id="invQuery" value="${esc(invoiceQuery)}"></div>
+  <div class="filter-actions"><button type="submit">بحث وتصفية</button>
+  <button type="button" class="ghost" onclick="invoiceFamily='all';invoiceStatus='all';invoiceQuery='';render()">عرض الكل</button></div></form>
+ ${rows.length?`<ul>${rows.map(invoiceRowHtml).join('')}</ul>`:'<p class="empty">لا فواتير مطابقة — --</p>'}</div>
+ <div class="card"><h2>طلبات دفع بانتظار الاعتماد</h2>${pendingPaymentsHtml()}
+ <p class="err">لا اعتماد ولا قبض قبل الحسم النظامي؛ الفاتورة تصدر عند اعتماد الاستلام في التجربة المغلقة.</p></div>`;
+}
+function downloadInvoice(id){
+ if(!(session&&session.kind==='admin'))return alert('فواتير المشتركين بيد مدير المنصة فقط.');
+ const i=DB.invoices.find(x=>x.id===id);if(!i)return alert('الفاتورة غير موجودة.');
+ const f=DB.families.find(x=>x.id===i.familyId);
+ const head=DB.users.find(u=>u.familyId===i.familyId&&u.role==='owner');
+ const acc=DB.paymentAccounts.find(a=>a.id===i.paymentAccountId);
+ downloadJson('فاتورة-'+i.number+'.json',{
+  invoiceNumber:i.number,family:f?f.name:'--',head:head?head.name:'--',
+  plan:FPCore.PLANS[i.plan]?FPCore.PLANS[i.plan].name:i.plan,period:'اشتراك سنوي',
+  basePrice:i.basePrice,discount:i.discount||0,couponCode:i.couponCode||null,total:i.total,
+  netAmount:i.netAmount,taxAmount:i.taxAmount||0,status:i.status==='paid'?'مدفوعة':'ملغاة',
+  paymentAccount:acc?{kind:FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(acc)],
+   provider:acc.provider,holder:acc.holder,identifier:acc.identifier}:null,
+  issuedAt:new Date(i.issuedAt).toISOString()});
+ alert('نُزّلت الفاتورة '+i.number+'.');
+}
+function accountRowHtml(a){
+ return`<li><span class="acc-logo">${a.logo?`<img src="${a.logo}" alt="">`:esc(a.initials||FPCore.accountInitials(a.provider))}</span>
+ <span class="badge">${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(a)]}</span>
+ <b>${esc(a.provider)}</b> — ${esc(a.holder)} · ${esc(a.identifier)}
+ ${a.isDefault?'<span class="badge ok">الافتراضي — يظهر أولًا ومختارًا</span>':''}
+ ${a.enabled?'':'<span class="badge warn">معطّل — لا يظهر للمستفيد</span>'}
+ ${a.archived?'<span class="badge">مؤرشف</span>':''}
+ <div class="row-actions">
+ <button class="ghost" onclick="editAccount('${a.id}')">تعديل</button>
+ ${a.isDefault||!a.enabled||a.archived?'':`<button class="ghost" onclick="makeDefaultAcc('${a.id}')">جعله الافتراضي</button>`}
+ <button class="ghost" onclick="toggleAcc('${a.id}','enabled')">${a.enabled?'تعطيل':'تفعيل'}</button>
+ <button class="ghost" onclick="toggleAcc('${a.id}','archived')">${a.archived?'استعادة':'أرشفة'}</button></div></li>`;
+}
+function renderAccountsPage(){
+ FPCore.ensureDefaultAccount(DB.paymentAccounts);
+ const editing=DB.paymentAccounts.find(a=>a.id===editingAccountId)||null;
+ const ordered=[...DB.paymentAccounts].sort((a,b)=>
+  (FPCore.payableAccounts(DB.paymentAccounts).findIndex(x=>x.id===a.id)===-1?99:FPCore.payableAccounts(DB.paymentAccounts).findIndex(x=>x.id===a.id))-
+  (FPCore.payableAccounts(DB.paymentAccounts).findIndex(x=>x.id===b.id)===-1?99:FPCore.payableAccounts(DB.paymentAccounts).findIndex(x=>x.id===b.id))||
+  a.createdAt-b.createdAt);
+ const banks=DB.paymentAccounts.filter(a=>FPCore.paymentAccountKind(a)==='bank');
+ const wallets=DB.paymentAccounts.filter(a=>FPCore.paymentAccountKind(a)==='wallet');
+ const enabled=DB.paymentAccounts.filter(a=>a.enabled&&!a.archived);
+ const def=enabled.find(a=>a.isDefault);
+ const stat=(t,v)=>`<div class="card fin-card"><h3>${t}</h3><p class="fin-num">${v}</p></div>`;
+ return`<div class="card"><h2>حساباتي البنكية ومحافظي الرقمية</h2>
+ <p>إعداد حسابات استلام اشتراكات المشتركين: حسابات بنكية ومحافظ رقمية. <b>جميع الحسابات المفعّلة تظهر في فورم الاشتراك والمستفيد يختار ما يناسبه، والافتراضي أولًا ومختارًا.</b> المعطّل والمؤرشف لا يظهران للمستفيد.</p>
+ <div class="grid">${stat('حسابات بنكية',banks.length)}${stat('محافظ رقمية',wallets.length)}
+ ${stat('مفعّلة للمستفيد',enabled.length)}${stat('الافتراضي',def?esc(def.provider):'--')}</div>
+ ${ordered.length?`<ul class="account-list">${ordered.map(accountRowHtml).join('')}</ul>`
+  :'<p class="empty">لا حسابات بعد — -- أضف حسابك البنكي أو محفظتك الأولى أدناه.</p>'}</div>
+ <div class="card" id="accountForm"><h2>${editing?'تعديل حساب دفع':'إضافة حساب بنكي أو محفظة رقمية'}</h2>
+ <label>نوع الحساب</label><select id="accKind">
+  <option value="wallet" ${editing&&FPCore.paymentAccountKind(editing)==='wallet'?'selected':''}>محفظة رقمية</option>
+  <option value="bank" ${editing&&FPCore.paymentAccountKind(editing)==='bank'?'selected':''}>حساب بنكي</option></select>
+ <label>اسم البنك أو المحفظة</label><input id="accProvider" list="accProviders" value="${editing?esc(editing.provider):''}" placeholder="مثال: برق / STCPay / اسم البنك">
+ <datalist id="accProviders"><option value="برق"></option><option value="STCPay"></option><option value="مصرف الراجحي"></option><option value="البنك الأهلي السعودي"></option><option value="بنك الإنماء"></option></datalist>
+ <label>اسم صاحب الحساب</label><input id="accHolder" value="${editing?esc(editing.holder):''}">
+ <label>رقم جوال المحفظة أو الآيبان أو رقم الحساب</label><input id="accIdent" value="${editing?esc(editing.identifier):''}" placeholder="للمحفظة: 05xxxxxxxx — للبنك: SA ثم 22 رقمًا">
+ <label>شعار البنك أو المحفظة (اختياري — صورة صغيرة، وإن لم ترفع تظهر علامة أحرف)</label><input id="accLogo" type="file" accept="image/*">
+ ${editing&&editing.logo?'<label><input type="checkbox" id="accRemoveLogo" style="width:auto"> إزالة الشعار الحالي</label>':''}
+ <label><input type="checkbox" id="accEnabled" ${!editing||editing.enabled?'checked':''} style="width:auto"> مفعّل ويظهر للمستفيد في فورم الاشتراك</label>
+ <label><input type="checkbox" id="accDefault" ${editing&&editing.isDefault?'checked':''} style="width:auto"> هذا هو الحساب الافتراضي الأول والمختار</label>
+ <div class="row-actions"><button onclick="addAccount()">${editing?'حفظ تعديل الحساب':'إضافة الحساب'}</button>
+ ${editing?'<button class="ghost" onclick="editingAccountId=\'\';render()">إلغاء التعديل</button>':''}</div>
+ <p id="accMsg"></p>
+ <p><small>لا تُدخل كلمة مرور بنك أو محفظة هنا أبدًا؛ هذه الصفحة لبيانات الاستلام الظاهرة للمستفيد فقط.</small></p></div>`;
+}
+function editAccount(id){
+ if(!(session&&session.kind==='admin'))return;
+ editingAccountId=id;adminTab='accounts';render();
+ const el=document.getElementById('accountForm');
+ if(el)el.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function pendingPaymentsHtml(familyId){
+ const pend=DB.payments.filter(p=>p.status==='pending'&&(!familyId||p.familyId===familyId));
  if(!pend.length)return'<p class="empty">لا طلبات معلقة — --</p>';
  return`<ul>${pend.map(p=>{
   const f=DB.families.find(x=>x.id===p.familyId),acc=DB.paymentAccounts.find(a=>a.id===p.paymentAccountId);
-  return`<li>${esc(f?f.name:'--')} — ${FPCore.PLANS[p.plan].name} · سنوي · ${moneyFmt(p.amount)}${p.couponCode?` · كود ${esc(p.couponCode)}`:''}${acc?` · إلى ${esc(acc.provider)}`:''} · مهلة السداد حتى ${fmt(p.dueAt)}
+  return`<li>${esc(f?f.name:'--')} — ${FPCore.PLANS[p.plan].name} · سنوي · ${moneyFmt(p.amount)}${p.couponCode?` · كود ${esc(p.couponCode)}`:''}${acc?` · إلى ${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(acc)]} ${esc(acc.provider)}`:''} · مهلة السداد حتى ${fmt(p.dueAt)}
   <button onclick="decidePayment('${p.id}',true)">اعتماد بعد الاستلام</button>
   <button class="warn" onclick="decidePayment('${p.id}',false)">رفض</button>
   <button class="ghost" onclick="cancelPay('${p.id}')">إلغاء الطلب</button></li>`}).join('')}</ul>`;
@@ -431,28 +657,11 @@ function renderFinance(){
 
  <div class="card"><h2>طلبات الدفع بانتظار الاعتماد</h2>${pendingPaymentsHtml()}</div>
 
- <div class="card"><h2>حسابات الدفع</h2>
- <p>جميع الحسابات المفعّلة تظهر للمستفيد في فورم الاشتراك ويختار ما يناسبه، والافتراضي أولًا ومختارًا.</p>
- ${DB.paymentAccounts.length?`<ul>${DB.paymentAccounts.map(a=>`<li><span class="acc-logo">${a.logo?`<img src="${a.logo}" alt="">`:esc(a.initials||FPCore.accountInitials(a.provider))}</span>
-  <b>${esc(a.provider)}</b> — ${esc(a.holder)} · ${esc(a.identifier)} ${a.isDefault?'<span class="badge">الافتراضي</span>':''} ${a.enabled?'':'<span class="badge">معطّل</span>'} ${a.archived?'<span class="badge">مؤرشف</span>':''}
-  ${a.isDefault?'':`<button class="ghost" onclick="makeDefaultAcc('${a.id}')">جعله الافتراضي</button>`}
-  <button class="ghost" onclick="toggleAcc('${a.id}','enabled')">${a.enabled?'تعطيل':'تفعيل'}</button>
-  <button class="ghost" onclick="toggleAcc('${a.id}','archived')">${a.archived?'استعادة':'أرشفة'}</button></li>`).join('')}</ul>`:'<p class="empty">لا حسابات دفع بعد — -- أضف حسابك الأول أدناه.</p>'}
- <h3>إضافة حساب دفع</h3>
- <label>الشركة أو البنك أو المحفظة</label><input id="accProvider" placeholder="مثال: برق / STCPay / بنك">
- <label>اسم صاحب الحساب</label><input id="accHolder">
- <label>رقم الجوال أو الآيبان أو رقم الحساب</label><input id="accIdent">
- <label>شعار الشركة أو البنك (اختياري — صورة صغيرة، وإن لم ترفع تظهر علامة أحرف)</label><input id="accLogo" type="file" accept="image/*">
- <label><input type="checkbox" id="accDefault" style="width:auto"> هذا هو الحساب الافتراضي</label>
- <button onclick="addAccount()">إضافة الحساب</button><p id="accMsg"></p></div>
-
- <div class="card"><h2>الفواتير</h2>
- ${DB.invoices.length?`<ul>${[...DB.invoices].reverse().map(i=>{
-  const f=DB.families.find(x=>x.id===i.familyId);
-  return`<li>${esc(i.number)} — ${esc(f?f.name:'--')} · ${FPCore.PLANS[i.plan].name} سنوي · ${moneyFmt(i.total)}
-  ${i.discount?`· خصم ${moneyFmt(i.discount)}${i.couponCode?' بكود '+esc(i.couponCode):''}`:''}
-  ${i.taxAmount?`· منها ضريبة ${moneyFmt(i.taxAmount)} (الصافي ${moneyFmt(i.netAmount)})`:'· دون ضريبة'}
-  · <b>${i.status==='paid'?'مدفوعة':'ملغاة'}</b> · ${fmt(i.issuedAt)}</li>`}).join('')}</ul>`:'<p class="empty">لا فواتير بعد — --</p>'}</div>
+ <div class="card"><h2>صفحات مالية خاصة</h2>
+ <p>فواتير المشتركين في صفحتها الخاصة، وإعداد حساباتك البنكية ومحافظك الرقمية في صفحته الخاصة، حتى لا تتكرر الأدوات.</p>
+ <div class="row-actions"><button onclick="adminTab='invoices';render()">فواتير المشتركين</button>
+ <button class="alt" onclick="adminTab='accounts';render()">حساباتي البنكية ومحافظي</button>
+ <button class="ghost" onclick="adminTab='members';render()">إدارة المشتركين</button></div></div>
 
  <div class="card"><h2>إيرادات ومصروفات أخرى</h2>
  <label>النوع</label><select id="feKind"><option value="revenue">إيراد</option><option value="expense">مصروف</option></select>
@@ -463,30 +672,54 @@ function renderFinance(){
   <button class="ghost" onclick="toggleEntry('${e.id}')">${e.archived?'استعادة':'أرشفة'}</button></li>`).join('')}</ul>`:'<p class="empty">لا حركات بعد — --</p>'}</div>`;
 }
 async function addAccount(){
- const x={provider:$('#accProvider').value,holder:$('#accHolder').value,identifier:$('#accIdent').value,
-  isDefault:$('#accDefault').checked||!DB.paymentAccounts.some(a=>!a.archived)};
+ if(!(session&&session.kind==='admin'))return alert('إعداد حسابات الدفع بيد مدير المنصة فقط.');
+ const editing=DB.paymentAccounts.find(a=>a.id===editingAccountId)||null;
+ const x={kind:$('#accKind').value,provider:$('#accProvider').value,holder:$('#accHolder').value,
+  identifier:$('#accIdent').value,enabled:$('#accEnabled').checked,
+  isDefault:$('#accDefault').checked||(!editing&&!DB.paymentAccounts.some(a=>a.enabled&&!a.archived))};
  const err=FPCore.validatePaymentAccount(x);
  if(err)return $('#accMsg').innerHTML=`<span class="err">${err}</span>`;
- if(!await confirmBox(`إضافة حساب دفع «${FPCore.clean(x.provider)}» ليظهر للمستفيدين؟`))return;
+ if(x.isDefault&&!x.enabled)return $('#accMsg').innerHTML='<span class="err">الحساب الافتراضي يجب أن يكون مفعّلًا ليظهر أولًا للمستفيد.</span>';
+ const kindName=FPCore.PAYMENT_ACCOUNT_KINDS[x.kind];
+ if(!await confirmBox(editing
+  ?`حفظ تعديل ${kindName} «${FPCore.clean(x.provider)}»؟ سيظهر للمستفيدين بالبيانات الجديدة إن كان مفعّلًا.`
+  :`إضافة ${kindName} «${FPCore.clean(x.provider)}» ليظهر للمستفيدين في فورم الاشتراك؟`))return;
  const file=$('#accLogo').files&&$('#accLogo').files[0];
+ const removeLogo=$('#accRemoveLogo')&&$('#accRemoveLogo').checked;
  const finish=logo=>{
-  const acc=FPCore.createPaymentAccount({...x,logo});
-  DB.paymentAccounts.push(acc);
-  if(acc.isDefault)FPCore.setDefaultAccount(DB.paymentAccounts,acc.id);
-  save();render();
+  try{
+   if(editing){
+    const patch={...x};
+    if(file||removeLogo)patch.logo=logo;
+    FPCore.updatePaymentAccount(DB.paymentAccounts,editing.id,patch);
+   }else{
+    const acc=FPCore.createPaymentAccount({...x,logo});
+    DB.paymentAccounts.push(acc);
+    if(acc.isDefault)FPCore.setDefaultAccount(DB.paymentAccounts,acc.id);
+    else FPCore.ensureDefaultAccount(DB.paymentAccounts);
+   }
+  }catch(e){return $('#accMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
+  editingAccountId='';save();render();
+  alert(editing?'حُفظ تعديل حساب الدفع.':'أُضيف حساب الدفع، ويظهر للمستفيدين إن كان مفعّلًا والافتراضي أولًا.');
  };
- if(file){const r=new FileReader();r.onload=()=>finish(r.result);r.onerror=()=>finish(null);r.readAsDataURL(file)}
- else finish(null);
+ if(file){const r=new FileReader();r.onload=()=>finish(r.result);
+  r.onerror=()=>{$('#accMsg').innerHTML='<span class="err">تعذر قراءة شعار الحساب؛ جرّب صورة أصغر أو أضفه دون شعار.</span>'};
+  r.readAsDataURL(file)}
+ else finish(removeLogo?null:(editing?editing.logo:null));
 }
 async function makeDefaultAcc(id){
  const a=DB.paymentAccounts.find(x=>x.id===id);
- if(!await confirmBox(`جعل «${a.provider}» حساب الدفع الافتراضي الأول؟`))return;
- FPCore.setDefaultAccount(DB.paymentAccounts,id);save();render();
+ if(!await confirmBox(`جعل ${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(a)]} «${a.provider}» الحساب الافتراضي الأول والمختار للمستفيد؟`))return;
+ try{FPCore.setDefaultAccount(DB.paymentAccounts,id)}catch(e){return alert(e.message)}
+ save();render();
 }
 async function toggleAcc(id,field){
  const a=DB.paymentAccounts.find(x=>x.id===id);
- if(!await confirmBox(`${a[field]?(field==='enabled'?'تعطيل':'استعادة'):(field==='enabled'?'تفعيل':'أرشفة')} حساب «${a.provider}»؟`))return;
- a[field]=!a[field];save();render();
+ const action=a[field]?(field==='enabled'?'تعطيل':'استعادة'):(field==='enabled'?'تفعيل':'أرشفة');
+ if(!await confirmBox(`${action} ${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(a)]} «${a.provider}»؟ ${field==='enabled'&&a[field]?'لن يظهر للمستفيدين في فورم الاشتراك.':''}`))return;
+ a[field]=!a[field];
+ FPCore.ensureDefaultAccount(DB.paymentAccounts);
+ save();render();
 }
 async function addFinanceEntry(){
  const x={kind:$('#feKind').value,title:$('#feTitle').value,amount:$('#feAmount').value,note:$('#feNote').value};
@@ -503,9 +736,11 @@ async function toggleEntry(id){
 async function decidePayment(id,ok){
  const p=DB.payments.find(x=>x.id===id),f=DB.families.find(x=>x.id===p.familyId);
  if(!await confirmBox(`${ok?'اعتماد':'رفض'} طلب دفع عائلة «${f.name}» بمبلغ ${moneyFmt(p.amount)}؟`))return;
- if(ok){FPCore.approvePayment(f,p,Date.now(),DB.invoices);
-  const c=DB.coupons.find(x=>x.id===p.couponId);if(c)c.usedCount=(c.usedCount||0)+1;}
- else FPCore.rejectPayment(p,'رفضه مدير المنصة');
+ try{
+  if(ok){FPCore.approvePayment(f,p,Date.now(),DB.invoices);
+   const c=DB.coupons.find(x=>x.id===p.couponId);if(c)c.usedCount=(c.usedCount||0)+1;}
+  else FPCore.rejectPayment(p,'رفضه مدير المنصة');
+ }catch(e){return alert('تعذر تنفيذ طلب الدفع: '+e.message)}
  save();render();
 }
 async function cancelPay(id){
@@ -599,7 +834,7 @@ function renderFamily(u,f,st){
   <label>الدور</label><select id="invRole"><option value="partner">شريك إدارة</option><option value="member">عضو</option></select>
   <button onclick="createInvite()">إنشاء رمز دعوة لمرة واحدة</button><p id="invOut"></p></div>`;
  }else if(!st.canEdit){
-  body+='<div class="card"><p class="err">انتهت التجربة: الاطلاع متاح، وإدخال الأفراد وتعديل بياناتهم موقوف حتى الترقية.</p></div>';
+  body+='<div class="card"><p class="err">التعديل موقوف في حالتك الحالية؛ الاطلاع متاح، وإدخال الأفراد وتعديل بياناتهم موقوف حتى التجديد أو الترقية.</p></div>';
  }
  if(head)body+=backupCard('family');
  return body;
@@ -709,7 +944,7 @@ function renderTasks(u,f,st,compact){
  let body=`<div class="card"><h2>${compact?'مهام اليوم':'مهام الأبناء والمشاوير'}</h2>
  ${FPCore.headHasFullAuthority(u,f.id)?'<p class="notice">أنت رب الأسرة ولك كامل الصلاحية: اختر مهمة جاهزة بحسب عمر الفرد أو أضف مهمة خاصة، واعتمد إنجازها ونقاطها.</p>':''}
  ${tasks.length?`<ul>${tasks.map(row).join('')}</ul>`:'<p class="empty">لا مهام بعد — --</p>'}
- ${st.canEdit?'':'<p class="err">انتهت التجربة: الاطلاع متاح، وتكليف المهام وتعديلها موقوف حتى الترقية.</p>'}</div>
+ ${st.canEdit?'':'<p class="err">التعديل موقوف في حالتك الحالية؛ الاطلاع متاح، وتكليف المهام وتعديلها موقوف حتى التجديد أو الترقية.</p>'}</div>
  ${whatsappReadyHtml()}`;
  if(compact||!st.canEdit)return body;
  if(FPCore.isParent(u)){
@@ -781,7 +1016,7 @@ function renderPlans(u,f,st){
  const applied=checkout.applied&&checkout.applied.plan===checkout.plan?checkout.applied:null;
  const total=applied?applied.total:price;
  const tb=total===null?null:FPCore.taxBreakdown(total,DB.pricing.taxNumber);
- return`<div class="card"><h2>الباقات — اشتراك سنوي فقط</h2><p>حالتك: ${st.state} — تنتهي ${fmt(st.endsAt)}</p>
+ return`<div class="card"><h2>الباقات — اشتراك سنوي فقط</h2><p>حالتك: ${FPCore.SUBSCRIBER_STATES[st.state]||st.state} — تنتهي ${fmt(st.endsAt)}</p>
  ${planCards(false)}
  ${f.subscription&&f.subscription.autoRenew?'<button class="warn" onclick="cancelRenew()">إلغاء التجديد (تستمر الخدمة حتى نهاية المدة)</button>':''}
  ${u.role==='owner'?`<h3>طلب الاشتراك السنوي</h3>
@@ -790,7 +1025,7 @@ function renderPlans(u,f,st){
  ${price===null?'<p class="err">سعر هذه الباقة غير مضبوط من إدارة البوابة بعد — -- لا طلب قبل ضبطه.</p>':`
  <label>كود الخصم</label><select id="ckCoupon">
   <option value="">بلا خصم</option>
-  ${visible.map(c=>`<option value="${esc(c.code)}" ${checkout.coupon===c.code?'selected':''}>${esc(c.code)} — خصم ${c.percent}٪</option>`).join('')}
+  ${visible.map(c=>`<option value="${esc(c.code)}" ${checkout.coupon===c.code?'selected':''}>${esc(c.code)} — خصم ${c.percent}٪ (${c.plan==='all'?'جميع الباقات':'باقة '+FPCore.PLANS[c.plan].name+' فقط'})</option>`).join('')}
  </select>
  <label>أو اكتب كودًا يدويًا</label><input id="ckCouponManual" placeholder="الكود المخفي يعمل بالكتابة فقط">
  <button class="ghost" onclick="applyCkCoupon()">تطبيق الكود</button>
@@ -799,8 +1034,8 @@ function renderPlans(u,f,st){
  <h4>اختر حساب الدفع</h4>
  ${accounts.length?accounts.map((a,i)=>`<label class="acc-choice"><input type="radio" name="payAcc" value="${a.id}" ${i===0?'checked':''} style="width:auto">
   <span class="acc-logo">${a.logo?`<img src="${a.logo}" alt="">`:esc(a.initials||FPCore.accountInitials(a.provider))}</span>
-  <b>${esc(a.provider)}</b> — ${esc(a.holder)} · ${esc(a.identifier)} ${a.isDefault?'<span class="badge">الافتراضي</span>':''}</label>`).join('')
- :'<p class="err">لا حسابات دفع مفعّلة بعد — -- لا طلب قبل ضبطها من الإدارة المالية.</p>'}
+  <span class="badge">${FPCore.PAYMENT_ACCOUNT_KINDS[FPCore.paymentAccountKind(a)]}</span> <b>${esc(a.provider)}</b> — ${esc(a.holder)} · ${esc(a.identifier)} ${a.isDefault?'<span class="badge ok">الافتراضي — مختار</span>':''}</label>`).join('')
+ :'<p class="err">لا حسابات دفع مفعّلة بعد — -- لا طلب قبل ضبطها من صفحة حساباتي البنكية ومحافظي.</p>'}
  <button class="alt" ${accounts.length?'':'disabled'} onclick="requestPlan()">إرسال طلب الاشتراك السنوي</button>`}
  <p id="planMsg"></p>`:''}
  <p><small>الدفع تحويل أو محفظة إلى الحساب الذي تختاره، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. لا قبض قبل الحسم النظامي.</small></p>
@@ -880,7 +1115,7 @@ $('#logout').onclick=async()=>{if(!await confirmBox('تسجيل الخروج؟')
  };
  const homeBtn=$('#homeBtn');
  if(homeBtn)homeBtn.onclick=()=>{
-  if(session&&session.kind==='admin')adminTab='subs';else if(me())tab='today';
+  if(session&&session.kind==='admin')adminTab='members';else if(me())tab='today';
   if(location.hash)history.replaceState(null,'',location.pathname+location.search);
   render();window.scrollTo({top:0,behavior:'smooth'});
  };
