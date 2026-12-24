@@ -3,11 +3,12 @@ const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>
 const KEY='family-portal-commercial-v1';
 let DB=JSON.parse(localStorage.getItem(KEY)||'{}');
 DB=Object.assign({families:[],users:[],items:[],invites:[],payments:[],admin:null,
- pricing:FPCore.defaultPricing(),coupons:[],paymentAccounts:[],invoices:[],financeEntries:[]},DB);
+ pricing:FPCore.defaultPricing(),coupons:[],paymentAccounts:[],invoices:[],financeEntries:[],adBanner:FPCore.defaultAdBanner()},DB);
 DB.pricing=Object.assign(FPCore.defaultPricing(),DB.pricing||{});
 DB.pricing.plans=Object.assign(FPCore.defaultPricing().plans,(DB.pricing&&DB.pricing.plans)||{});
+DB.adBanner=FPCore.normalizeAdBanner(DB.adBanner);
 FPCore.expirePaymentRequests(DB.payments);
-let session=JSON.parse(sessionStorage.getItem('fpc-session')||'null');
+let session=null;try{session=JSON.parse(sessionStorage.getItem('fpc-session')||'null')}catch(e){sessionStorage.removeItem('fpc-session')}
 let tab='today';let adminTab='subs';let checkout={plan:'family',coupon:'',applied:null};
 const save=()=>localStorage.setItem(KEY,JSON.stringify(DB));
 async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -20,11 +21,98 @@ const fmt=t=>t?new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{dateStyle:
 const roleName={owner:'مالك العائلة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
 function pwField(id,label,ac='new-password'){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${ac}"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
 
+
+let restoreScope=null;
+function downloadJson(filename,obj){
+ const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+const backupDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh'}).format(new Date());
+function backupCard(scope){
+ const platform=scope==='platform';
+ return`<div class="card"><h2>${platform?'النسخة الاحتياطية وإعادة ضبط المنصة':'النسخة الاحتياطية وإعادة ضبط بيانات عائلتك'}</h2>
+ <p>${platform?'نسخة المنصة تشمل كل العائلات والحسابات والباقات وأكواد الخصم والإدارة المالية وحسابات الدفع والبنر الإعلاني وحساب مدير المنصة.':'نسخة عائلتك تشمل عائلتك وأفرادها ومهامها ومقاضيها ومواعيدها ودعواتها وطلبات اشتراكها فقط، ولا تشمل عائلات غيرك ولا إعدادات المنصة.'}
+ ملف النسخة يحتوي تجزئات كلمات المرور، فاحتفظ به في مكان خاص ولا ترفعه أو ترسله لأحد.</p>
+ <div class="row-actions">
+ <button onclick="downloadBackup('${scope}')">أخذ نسخة احتياطية</button>
+ <button class="alt" onclick="chooseRestore('${scope}')">استعادة النسخة</button>
+ <button class="warn" onclick="resetData('${scope}')">إعادة ضبط البيانات</button></div>
+ <p><small>${platform?'الاستعادة تستبدل بيانات المنصة كلها بالنسخة المختارة ثم تسجل خروجك لتدخل بحساب المدير في النسخة. إعادة الضبط تمسح بيانات المنصة والعائلات كلها ويبقى حساب مدير المنصة وحده.':'الاستعادة تستبدل بيانات عائلتك الحالية بالنسخة المختارة لعائلتك نفسها. إعادة الضبط تمسح مهام عائلتك ومقاضيها ومواعيدها ودعواتها فقط، ويبقى حسابك وأفراد عائلتك واشتراكك وطلبات دفعك.'} خذ نسخة احتياطية أولًا قبل الاستعادة أو إعادة الضبط.</small></p>
+ <input id="restoreFile-${scope}" type="file" accept="application/json,.json" hidden onchange="handleRestoreFile(this,'${scope}')"></div>`;
+}
+function downloadBackup(scope){
+ if(scope==='platform'){
+  if(!(session&&session.kind==='admin'))return alert('أخذ نسخة المنصة بيد مدير المنصة فقط.');
+  downloadJson(`family-portals-platform-backup-${backupDate()}.json`,FPCore.platformBackup(DB));
+  alert('نُزّلت نسخة احتياطية كاملة للمنصة. احتفظ بها في مكان خاص ولا ترسلها لأحد.');
+ }else{
+  const u=me();if(!u||u.role!=='owner')return alert('أخذ نسخة العائلة بيد رب الأسرة فقط.');
+  downloadJson(`family-portals-family-backup-${backupDate()}.json`,FPCore.familyBackup(DB,u.familyId));
+  alert('نُزّلت نسخة احتياطية لعائلتك فقط. احتفظ بها في مكان خاص ولا ترسلها لأحد.');
+ }
+}
+function chooseRestore(scope){
+ if(scope==='platform'&&!(session&&session.kind==='admin'))return alert('استعادة نسخة المنصة بيد مدير المنصة فقط.');
+ if(scope==='family'&&(!me()||me().role!=='owner'))return alert('استعادة نسخة العائلة بيد رب الأسرة فقط.');
+ restoreScope=scope;document.getElementById('restoreFile-'+scope).click();
+}
+async function handleRestoreFile(input,scope){
+ const file=input.files&&input.files[0];input.value='';
+ if(!file)return;
+ try{
+  const text=await file.text();
+  if(scope==='platform'){
+   const b=FPCore.parsePlatformBackup(text),d=b.data;
+   if(!await confirmBox(`تحذير استعادة نسخة المنصة: سيُستبدل كل ما في المنصة الآن بنسخة «${file.name}» المؤرخة ${b.exportedAt||'--'}، وفيها ${d.families.length} عائلة و${d.users.length} حساب و${d.invoices.length} فاتورة. ستسجل خروجك بعدها لتدخل بحساب مدير المنصة في النسخة. هل تؤكد الاستعادة؟`))return;
+   DB=d;save();session=null;sessionStorage.removeItem('fpc-session');adminTab='subs';render();
+   alert('استُعيدت نسخة المنصة كاملة. ادخل الآن بحساب مدير المنصة الذي كان في النسخة.');
+  }else{
+   const u=me();if(!u||u.role!=='owner')throw new Error('استعادة نسخة العائلة بيد رب الأسرة فقط');
+   const b=FPCore.parseFamilyBackup(text);
+   if(b.data.family.id!==u.familyId)throw new Error('هذه النسخة لعائلة أخرى ولا تُستعاد في حسابك');
+   if(!await confirmBox(`تحذير استعادة نسخة عائلتك: ستُستبدل بيانات عائلتك الحالية بنسخة «${file.name}» المؤرخة ${b.exportedAt||'--'}، وفيها ${b.data.users.length} فرد و${b.data.items.length} عنصر. بيانات العائلات الأخرى وإعدادات المنصة لن تتغير. هل تؤكد الاستعادة؟`))return;
+   DB=FPCore.restoreFamilyBackup(DB,b,u.familyId);save();
+   if(!me()){session=null;sessionStorage.removeItem('fpc-session')}
+   render();alert('استُعيدت نسخة عائلتك بنجاح.');
+  }
+ }catch(e){alert('تعذرت الاستعادة: '+e.message)}
+}
+async function resetData(scope){
+ try{
+  if(scope==='platform'){
+   if(!(session&&session.kind==='admin'))return alert('إعادة ضبط المنصة بيد مدير المنصة فقط.');
+   if(!await confirmBox(`تحذير إعادة ضبط المنصة: ستُمسح كل العائلات (${DB.families.length}) والحسابات والباقات وأكواد الخصم والإدارة المالية وحسابات الدفع والبنر الإعلاني، ويبقى حساب مدير المنصة وحده. لا تراجع بعدها إلا بنسخة احتياطية. هل تؤكد إعادة الضبط؟`))return;
+   DB=FPCore.resetPlatformData(DB);save();adminTab='subs';render();
+   alert('أُعيد ضبط بيانات المنصة، وبقي حساب مدير المنصة للدخول.');
+  }else{
+   const u=me();if(!u||u.role!=='owner')return alert('إعادة ضبط بيانات العائلة بيد رب الأسرة فقط.');
+   const count=DB.items.filter(x=>x.familyId===u.familyId).length;
+   if(!await confirmBox(`تحذير إعادة ضبط بيانات عائلتك: ستُمسح مهام عائلتك ومقاضيها ومواعيدها (${count} عنصر) ودعواتها، ويبقى حسابك وأفراد عائلتك واشتراكك وطلبات دفعك. بيانات العائلات الأخرى لن تتغير. لا تراجع بعدها إلا بنسخة احتياطية. هل تؤكد إعادة الضبط؟`))return;
+   DB=FPCore.resetFamilyData(DB,u.familyId).db;save();tab='family';render();
+   alert('أُعيد ضبط بيانات عائلتك، وبقي حسابك وأفرادها واشتراكك.');
+  }
+ }catch(e){alert('تعذرت إعادة الضبط: '+e.message)}
+}
+function adBannerHtml(){
+ const b=FPCore.visibleAdBanner(DB.adBanner);if(!b)return'';
+ const cta=b.ctaLabel&&b.ctaUrl?`<a class="btn big" href="${esc(b.ctaUrl)}" ${b.ctaUrl.startsWith('https://')?'target="_blank" rel="noopener"':''}>${esc(b.ctaLabel)}</a>`:'';
+ return`<section class="ad-banner" aria-label="بنر إعلاني">
+ ${b.image?`<img class="ad-banner-img" src="${b.image}" alt="">`:''}
+ <div class="ad-banner-copy"><span class="eyebrow">إعلان</span>
+ ${b.title?`<h2>${esc(b.title)}</h2>`:''}${b.text?`<p>${esc(b.text)}</p>`:''}${cta}</div></section>`;
+}
+
 function render(){
  let u=me();
- if(session&&session.kind==='user'&&!u){session=null;sessionStorage.removeItem('fpc-session')}
- const admin=session&&session.kind==='admin';
- $('#logout').hidden=!session;
+ // جلسة قديمة أو تالفة لا تُبقي زر الخروج ظاهرًا على صفحة الدخول:
+ // لا دخول إلا بمستخدم موجود فعلًا أو مدير منصة مضبوط فعلًا.
+ const validSession=!!u||!!(session&&session.kind==='admin'&&DB.admin);
+ if(session&&!validSession){session=null;u=null;sessionStorage.removeItem('fpc-session')}
+ const admin=!!(session&&session.kind==='admin'&&DB.admin);
+ const logoutBtn=$('#logout');
+ logoutBtn.hidden=!validSession;
+ logoutBtn.style.display=validSession?'':'none';
  $('#who').textContent=u?`${u.name} — ${roleName[u.role]}`:admin?'مدير المنصة — الاشتراكات فقط':'';
  if(admin)return renderAdmin();
  if(!u)return renderAuth();
@@ -72,6 +160,7 @@ function renderAuth(){
    <div class="hero-actions"><a class="btn big" href="#register">تسجيل رب أسرة</a><a class="btn big alt" href="#login">تسجيل الدخول</a></div>
   </div>
  </section>
+ ${adBannerHtml()}
  <section class="hero">
   <div class="hero-copy"><span class="eyebrow">تجربة مغلقة • 14 يومًا بلا بطاقة</span>
    <h2>كل شؤون بيتك في مكان واحد…<br>دون رسائل ضائعة أو طلبات منسية</h2>
@@ -190,7 +279,7 @@ async function adminLogin(){
 }
 function renderAdmin(){
  FPCore.expirePaymentRequests(DB.payments);
- const nav=[['subs','الاشتراكات'],['pricing','لوحة تحكم الباقات'],['coupons','أكواد الخصم'],['finance','الإدارة المالية']]
+ const nav=[['subs','الاشتراكات'],['pricing','لوحة تحكم الباقات'],['coupons','أكواد الخصم'],['finance','الإدارة المالية'],['banner','البنر الإعلاني'],['backup','النسخة الاحتياطية']]
   .map(([k,t])=>`<button class="${adminTab===k?'on':''}" onclick="adminTab='${k}';render()">${t}</button>`).join('');
  let body='';
  if(adminTab==='subs'){
@@ -225,6 +314,22 @@ function renderAdmin(){
   <h3>الأكواد</h3>${DB.coupons.length?`<ul>${DB.coupons.map(c=>`<li><b>${esc(c.code)}</b> — ${FPCore.PLANS[c.plan].name} · خصم ${c.percent}٪ · ${c.hidden?'مخفي':'ظاهر'} · ينتهي ${fmt(c.expiresAt)} · استُخدم ${c.usedCount||0} ${c.archived?'<span class="badge">مؤرشف</span>':''}
    <button class="ghost" onclick="toggleCoupon('${c.id}')">${c.archived?'استعادة':'أرشفة'}</button></li>`).join('')}</ul>`:'<p class="empty">لا أكواد بعد — --</p>'}</div>`;
  }
+
+ if(adminTab==='banner'){
+  const b=FPCore.normalizeAdBanner(DB.adBanner);
+  body=`<div class="card"><h2>البنر الإعلاني — الصفحة الرئيسية فقط</h2>
+  <p>يظهر البنر الإعلاني في <b>الصفحة الرئيسية فقط</b> قبل التسجيل والدخول، ولا يظهر داخل حسابات العائلات ولا في لوحة مدير المنصة. عطّله فيختفي فورًا.</p>
+  <label><input type="checkbox" id="adEnabled" ${b.enabled?'checked':''} style="width:auto"> تفعيل البنر الإعلاني في الصفحة الرئيسية</label>
+  <label>عنوان الإعلان</label><input id="adTitle" value="${esc(b.title)}" placeholder="مثال: عرض الاشتراك السنوي">
+  <label>نص الإعلان</label><textarea id="adText" rows="3" placeholder="اكتب نص الإعلان باختصار">${esc(b.text)}</textarea>
+  <label>نص زر الإعلان (اختياري)</label><input id="adCtaLabel" value="${esc(b.ctaLabel)}" placeholder="مثال: سجّل عائلتك">
+  <label>رابط زر الإعلان (اختياري — https:// أو #register)</label><input id="adCtaUrl" value="${esc(b.ctaUrl)}" placeholder="#register">
+  <label>صورة البنر (اختيارية — صورة صغيرة)</label><input id="adImage" type="file" accept="image/*">
+  ${b.image?'<p><img class="ad-banner-img" src="'+b.image+'" alt=""></p><label><input type="checkbox" id="adRemoveImage" style="width:auto"> إزالة صورة البنر الحالية</label>':''}
+  <button onclick="saveAdBanner()">حفظ البنر الإعلاني</button><p id="adMsg"></p>
+  <p><small>المعاينة الحية تكون في الصفحة الرئيسية بعد الحفظ وتسجيل الخروج أو فتحها كزائر.</small></p></div>`;
+ }
+ if(adminTab==='backup')body=backupCard('platform');
  if(adminTab==='finance')body=renderFinance();
  $('#app').innerHTML=`<nav>${nav}</nav>${body}`;
 }
@@ -263,6 +368,22 @@ async function toggleCoupon(id){
  const c=DB.coupons.find(x=>x.id===id);
  if(!await confirmBox(`${c.archived?'استعادة':'أرشفة'} كود «${c.code}»؟`))return;
  c.archived=!c.archived;save();render();
+}
+
+async function saveAdBanner(){
+ if(!(session&&session.kind==='admin'))return;
+ const current=FPCore.normalizeAdBanner(DB.adBanner);
+ const next={enabled:$('#adEnabled').checked,title:$('#adTitle').value,text:$('#adText').value,
+  ctaLabel:$('#adCtaLabel').value,ctaUrl:$('#adCtaUrl').value,
+  image:($('#adRemoveImage')&&$('#adRemoveImage').checked)?null:current.image};
+ const err=FPCore.validateAdBanner(next);
+ if(err)return $('#adMsg').innerHTML=`<span class="err">${esc(err)}</span>`;
+ if(!await confirmBox(next.enabled?'حفظ البنر الإعلاني وتفعيله في الصفحة الرئيسية فقط؟':'حفظ البنر الإعلاني معطلًا فلا يظهر في الصفحة الرئيسية؟'))return;
+ const file=$('#adImage').files&&$('#adImage').files[0];
+ const finish=image=>{DB.adBanner=FPCore.normalizeAdBanner({...next,image});save();render();
+  alert(DB.adBanner.enabled?'حُفظ البنر الإعلاني ويظهر في الصفحة الرئيسية فقط.':'حُفظ البنر الإعلاني معطلًا ولا يظهر.');};
+ if(file){const r=new FileReader();r.onload=()=>finish(r.result);r.onerror=()=>{$('#adMsg').innerHTML='<span class="err">تعذر قراءة صورة البنر؛ جرّب صورة أصغر.</span>'};r.readAsDataURL(file)}
+ else finish(next.image);
 }
 function renderFinance(){
  const sum=FPCore.financeSummary({invoices:DB.invoices,entries:DB.financeEntries,payments:DB.payments});
@@ -363,7 +484,7 @@ function renderFamily(u,f,st){
  ${FPCore.canManage(u)&&st.canEdit?`<h3>دعوة فرد</h3>
  <label>الدور</label><select id="invRole"><option value="partner">شريك إدارة</option><option value="member">عضو</option><option value="child">ابن/ابنة</option></select>
  <label><input type="checkbox" id="guardian" style="width:auto"> أنا وليّ هذا الابن/الابنة وأوافق على إنشاء حسابه (إلزامي لدور الابن)</label>
- <button onclick="createInvite()">إنشاء رمز دعوة لمرة واحدة</button><p id="invOut"></p>`:''}</div>`;
+ <button onclick="createInvite()">إنشاء رمز دعوة لمرة واحدة</button><p id="invOut"></p>`:''}</div>${u.role==='owner'?backupCard('family'):''}`;
 }
 function createInvite(){
  const u=me(),role=$('#invRole').value,consent=$('#guardian').checked;

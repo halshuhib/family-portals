@@ -43,6 +43,11 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isPlatformAdmin();
     }
+    // البنر الإعلاني للصفحة الرئيسية فقط: قراءة عامة وكتابة لمدير المنصة وحده.
+    match /adBanner/{docId} {
+      allow read: if true;
+      allow write: if isPlatformAdmin();
+    }
     // أكواد الخصم للسنوي فقط؛ المخفية لا تُعرض، والتحقق النهائي عند الاعتماد بيد المدير.
     match /coupons/{couponId} {
       allow read, write: if isPlatformAdmin();

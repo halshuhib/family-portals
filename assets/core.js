@@ -3,7 +3,7 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.4';
+ const VERSION='0.3.5';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
  const ROLES=['owner','partner','member','child'];
  const DAY=86400000;
@@ -198,7 +198,117 @@ const FPCore=(()=>{
  function clockLine(t=Date.now()){const d=new Date(t);if(isNaN(d))return'--';return new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true,timeZone:'Asia/Riyadh'}).format(d)}
  function compareVersions(a,b){const x=String(a||'').split('.').map(Number),y=String(b||'').split('.').map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)?1:-1}return 0}
  function updateStatus(current,latest,dismissed){if(!latest)return{state:'unknown',message:'تعذر التحقق من التحديثات'};if(compareVersions(latest,current)<=0)return{state:'current',message:'أنت على أحدث إصدار'};if(dismissed&&String(dismissed)===String(latest))return{state:'dismissed',message:'طُبّق التحديث'};return{state:'available',message:`يوجد تحديث جديد v${latest}`}}
+
+ // --- النسخة الاحتياطية والاستعادة وإعادة الضبط والبنر الإعلاني (v0.3.5) ---
+ const cloneJson=x=>JSON.parse(JSON.stringify(x));
+ function defaultAdBanner(){return{enabled:false,title:'',text:'',ctaLabel:'',ctaUrl:'',image:null}}
+ function validateAdBanner(x={}){
+   if(x.enabled&&!clean(x.title)&&!clean(x.text))return'اكتب عنوان البنر الإعلاني أو نصه قبل تفعيله';
+   const url=clean(x.ctaUrl);
+   if(url&&!/^(https:\/\/|#[A-Za-z][\w-]*$)/.test(url))return'رابط زر البنر يبدأ بـ https:// أو يكون قسمًا في الصفحة مثل #register';
+   if(clean(x.ctaLabel)&&!url)return'أدخل رابط زر البنر أو اترك نص الزر فارغًا';
+   if(url&&!clean(x.ctaLabel))return'اكتب نص زر البنر أو اترك الرابط فارغًا';
+   return null;
+ }
+ function normalizeAdBanner(x={}){
+   const b={...defaultAdBanner(),...(x&&typeof x==='object'?x:{})};
+   b.enabled=!!b.enabled;b.title=clean(b.title);b.text=clean(b.text);
+   b.ctaLabel=clean(b.ctaLabel);b.ctaUrl=clean(b.ctaUrl);
+   if(b.image&&!/^data:image\//.test(String(b.image)))b.image=null;
+   return b;
+ }
+ // البنر الإعلاني للصفحة الرئيسية فقط؛ لا يُعرض داخل حسابات العائلات
+ function visibleAdBanner(x){const b=normalizeAdBanner(x);return b.enabled&&(b.title||b.text)&&!validateAdBanner(b)?b:null}
+ function defaultDB(admin=null){
+   return{families:[],users:[],items:[],invites:[],payments:[],admin:admin?cloneJson(admin):null,
+    pricing:defaultPricing(),coupons:[],paymentAccounts:[],invoices:[],financeEntries:[],adBanner:defaultAdBanner()};
+ }
+ function normalizeDB(data){
+   if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('ملف النسخة الاحتياطية غير صالح');
+   const db={...defaultDB(),...cloneJson(data)};
+   for(const k of['families','users','items','invites','payments','coupons','paymentAccounts','invoices','financeEntries'])
+     if(!Array.isArray(db[k]))throw new Error('ملف النسخة الاحتياطية ناقص أو تالف: '+k);
+   db.pricing={...defaultPricing(),...(db.pricing||{})};
+   db.pricing.plans={...defaultPricing().plans,...((db.pricing&&db.pricing.plans)||{})};
+   db.adBanner=normalizeAdBanner(db.adBanner);
+   if(db.admin!==null&&(!db.admin||typeof db.admin!=='object'||!clean(db.admin.email)||!clean(db.admin.passHash)))
+     throw new Error('حساب مدير المنصة في النسخة الاحتياطية غير صالح');
+   const familyIds=new Set(db.families.map(f=>f&&f.id));
+   if(db.families.some(f=>!f||!f.id)||familyIds.size!==db.families.length)throw new Error('عائلات النسخة الاحتياطية غير صالحة');
+   const mobiles=new Set(),emails=new Set();
+   for(const u of db.users){
+     if(!u||!u.id||!familyIds.has(u.familyId))throw new Error('حساب في النسخة الاحتياطية بلا عائلة صالحة');
+     const m=normalizeSaudiMobile(u.mobile),e=clean(u.email).toLowerCase();
+     if(m){if(mobiles.has(m))throw new Error('رقم جوال مكرر في النسخة الاحتياطية');mobiles.add(m)}
+     if(e){if(emails.has(e))throw new Error('بريد مكرر في النسخة الاحتياطية');emails.add(e)}
+   }
+   return db;
+ }
+ function platformBackup(db,now=Date.now()){
+   return{kind:'family-portals-platform-backup',scope:'platform',version:VERSION,
+    exportedAt:new Date(now).toISOString(),data:normalizeDB(db)};
+ }
+ function parseBackup(input,kind){
+   let obj=input;
+   if(typeof input==='string'){try{obj=JSON.parse(input)}catch(e){throw new Error('الملف ليس نسخة احتياطية صالحة؛ اختر ملف النسخة الذي نزّلته من البوابة')}}
+   if(!obj||obj.kind!==kind)throw new Error(kind==='family-portals-platform-backup'
+     ?'هذه ليست نسخة احتياطية للمنصة كاملة؛ اختر ملف نسخة المنصة'
+     :'هذه ليست نسخة احتياطية لعائلة؛ اختر ملف نسخة عائلتك');
+   return obj;
+ }
+ function parsePlatformBackup(input){
+   const b=parseBackup(input,'family-portals-platform-backup');
+   return{...b,data:normalizeDB(b.data)};
+ }
+ // نسخة رب الأسرة: عائلته وأفرادها وبياناتها وطلبات اشتراكها فقط، بلا أسعار المنصة أو عائلات غيره
+ function familyBackup(db,familyId,now=Date.now()){
+   const cleanDb=normalizeDB(db),family=cleanDb.families.find(f=>f.id===familyId);
+   if(!family)throw new Error('العائلة غير موجودة');
+   const pick=k=>cleanDb[k].filter(x=>x.familyId===familyId);
+   return{kind:'family-portals-family-backup',scope:'family',version:VERSION,
+    exportedAt:new Date(now).toISOString(),
+    data:{family:cloneJson(family),users:pick('users'),items:pick('items'),invites:pick('invites'),payments:pick('payments')}};
+ }
+ function parseFamilyBackup(input){
+   const b=parseBackup(input,'family-portals-family-backup'),d=b.data;
+   if(!d||!d.family||!d.family.id)throw new Error('نسخة العائلة ناقصة أو تالفة');
+   for(const k of['users','items','invites','payments']){
+     if(!Array.isArray(d[k]))throw new Error('نسخة العائلة ناقصة أو تالفة: '+k);
+     if(d[k].some(x=>!x||x.familyId!==d.family.id))throw new Error('نسخة العائلة تحتوي بيانات عائلة أخرى');
+   }
+   if(!d.users.some(u=>u.role==='owner'))throw new Error('نسخة العائلة بلا حساب رب أسرة');
+   return b;
+ }
+ function restoreFamilyBackup(db,input,familyId){
+   const b=parseFamilyBackup(input);
+   if(b.data.family.id!==familyId)throw new Error('هذه النسخة لعائلة أخرى ولا تُستعاد في حسابك');
+   const next=normalizeDB(db),others=next.users.filter(u=>u.familyId!==familyId);
+   const mobiles=new Set(others.map(u=>normalizeSaudiMobile(u.mobile)).filter(Boolean));
+   const emails=new Set(others.map(u=>clean(u.email).toLowerCase()).filter(Boolean));
+   for(const u of b.data.users){
+     const m=normalizeSaudiMobile(u.mobile),e=clean(u.email).toLowerCase();
+     if(m&&mobiles.has(m))throw new Error('رقم جوال في النسخة مستخدم في عائلة أخرى؛ لم تُستعد النسخة');
+     if(e&&emails.has(e))throw new Error('بريد في النسخة مستخدم في عائلة أخرى؛ لم تُستعد النسخة');
+     if(m)mobiles.add(m);if(e)emails.add(e);
+   }
+   next.families=next.families.map(f=>f.id===familyId?cloneJson(b.data.family):f);
+   for(const k of['users','items','invites','payments'])
+     next[k]=[...next[k].filter(x=>x.familyId!==familyId),...cloneJson(b.data[k])];
+   return normalizeDB(next);
+ }
+ // إعادة ضبط عائلة رب الأسرة: بياناتها اليومية ودعواتها فقط؛ يبقى حسابه وأفرادها واشتراكها وطلبات دفعها
+ function resetFamilyData(db,familyId){
+   const next=normalizeDB(db);
+   if(!next.families.some(f=>f.id===familyId))throw new Error('العائلة غير موجودة');
+   const removed={items:next.items.filter(x=>x.familyId===familyId).length,
+     invites:next.invites.filter(x=>x.familyId===familyId).length};
+   next.items=next.items.filter(x=>x.familyId!==familyId);
+   next.invites=next.invites.filter(x=>x.familyId!==familyId);
+   return{db:next,removed};
+ }
+ // إعادة ضبط المنصة للمالك: كل بيانات المنصة والعائلات، ويبقى حساب مدير المنصة وحده للدخول
+ function resetPlatformData(db){return defaultDB(normalizeDB(db).admin)}
  function scoped(items,user){return items.filter(x=>canAccessFamily(user,x.familyId)&&!x.archived)}
- return{VERSION,THEMES,PLANS,ROLES,DAY,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped};
+ return{VERSION,THEMES,PLANS,ROLES,DAY,money,defaultPricing,annualPrice,setAnnualPrice,validTaxNumber,taxBreakdown,createCoupon,couponState,visibleCoupons,applyCoupon,accountInitials,validatePaymentAccount,createPaymentAccount,payableAccounts,setDefaultAccount,invoiceForRequest,cancelPayment,expirePaymentRequests,validateFinanceEntry,createFinanceEntry,financeSummary,normalizeSaudiMobile,validateHeadRegistration,headerDateLine,clockLine,compareVersions,updateStatus,id,clean,trialEnd,subscriptionState,canAccessFamily,canManage,validateInvite,planAllows,paymentRequest,approvePayment,rejectPayment,cancelRenewal,subscriptionSummary,scoped,defaultAdBanner,validateAdBanner,normalizeAdBanner,visibleAdBanner,defaultDB,normalizeDB,platformBackup,parsePlatformBackup,familyBackup,parseFamilyBackup,restoreFamilyBackup,resetFamilyData,resetPlatformData};
 })();
 if(typeof module!=='undefined')module.exports=FPCore;

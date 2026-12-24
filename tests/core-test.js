@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.4'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.5'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -81,6 +81,59 @@ t('زر خروج مخفي عن الزائر ورئيسية وأيقونة بيت
  assert.ok(css.includes('[hidden]{display:none!important}'));
  assert.ok(html.includes('id="logout" hidden'));assert.ok(html.includes('id="homeBtn"'));assert.ok(html.includes('الصفحة الرئيسية'));
  assert.ok(html.includes('class="portal-home"'));assert.ok(!html.includes('portal-link'));
- assert.ok(app.includes("$('#logout').hidden=!session"));assert.ok(app.includes('fpc-update-dismissed'));
+ assert.ok(html.includes('id="logout" hidden style="display:none"'));
+ assert.ok(app.includes('logoutBtn.style.display=validSession'));assert.ok(app.includes("session.kind==='admin'&&DB.admin"));assert.ok(app.includes('validSession'));assert.ok(app.includes('fpc-update-dismissed'));
  assert.ok(app.includes('banner.hidden=true'));assert.ok(!app.includes('onclick="location.reload()"'))});
+
+// v0.3.5: بنر إعلاني للرئيسية فقط ونسخ احتياطية واستعادة وإعادة ضبط
+t('بنر إعلاني معطل افتراضيًا ولا يظهر',()=>{assert.equal(C.visibleAdBanner(C.defaultAdBanner()),null);
+ assert.equal(C.visibleAdBanner({enabled:false,title:'عرض'}),null);
+ assert.equal(C.visibleAdBanner({enabled:true,title:'عرض',text:'نص',ctaLabel:'سجل',ctaUrl:'#register'}).title,'عرض')});
+t('بنر إعلاني بلا محتوى أو رابط خطر مرفوض',()=>{assert.ok(C.validateAdBanner({enabled:true}));
+ assert.ok(C.validateAdBanner({enabled:true,title:'عرض',ctaLabel:'اضغط',ctaUrl:'javascript:alert(1)'}));
+ assert.ok(C.validateAdBanner({enabled:true,title:'عرض',ctaUrl:'https://example.com'}));
+ assert.equal(C.normalizeAdBanner({enabled:true,title:'عرض',image:'javascript:x'}).image,null)});
+const backupDb=()=>{const db=C.defaultDB({email:'admin@example.sa',passHash:'hash'});
+ db.families=[{id:'f1',name:'عائلة أولى',trialEndsAt:C.trialEnd(now),subscription:{plan:'family',status:'active',endsAt:now+C.DAY}},
+  {id:'f2',name:'عائلة ثانية',trialEndsAt:C.trialEnd(now)}];
+ db.users=[{id:'u1',familyId:'f1',name:'رب أول',mobile:'0500000001',email:'a@example.sa',role:'owner',passHash:'h1'},
+  {id:'u2',familyId:'f2',name:'رب ثان',mobile:'0500000002',email:'b@example.sa',role:'owner',passHash:'h2'}];
+ db.items=[{id:'i1',familyId:'f1',kind:'task',title:'مهمة أولى'},{id:'i2',familyId:'f2',kind:'task',title:'مهمة ثانية'}];
+ db.invites=[{code:'X1',familyId:'f1'},{code:'X2',familyId:'f2'}];
+ db.payments=[{id:'p1',familyId:'f1',amount:100,status:'approved'}];
+ db.adBanner={enabled:true,title:'إعلان الرئيسية',text:'نص',ctaLabel:'سجل',ctaUrl:'#register',image:null};
+ C.setAnnualPrice(db.pricing,'family',299);return db};
+t('نسخة منصة كاملة واستعادتها',()=>{const b=C.platformBackup(backupDb(),now);
+ const parsed=C.parsePlatformBackup(JSON.stringify(b));
+ assert.equal(parsed.data.families.length,2);assert.equal(parsed.data.admin.email,'admin@example.sa');
+ assert.equal(C.annualPrice(parsed.data.pricing,'family'),299);assert.equal(parsed.data.adBanner.title,'إعلان الرئيسية');
+ assert.throws(()=>C.parsePlatformBackup(C.familyBackup(backupDb(),'f1',now)))});
+t('نسخة عائلة بلا غيرها ولا إعدادات منصة',()=>{const b=C.familyBackup(backupDb(),'f1',now);
+ assert.equal(b.data.users.length,1);assert.equal(b.data.items[0].title,'مهمة أولى');
+ assert.equal('pricing' in b.data,false);assert.equal('admin' in b.data,false);assert.equal('adBanner' in b.data,false);
+ assert.throws(()=>C.parseFamilyBackup(C.platformBackup(backupDb(),now)))});
+t('استعادة عائلة تستبدل بياناتها فقط',()=>{const db=backupDb(),b=C.familyBackup(db,'f1',now);
+ b.data.items=[{id:'i9',familyId:'f1',kind:'shopping',title:'مستعادة'}];
+ db.items[0].title='حالية';const next=C.restoreFamilyBackup(db,JSON.stringify(b),'f1');
+ assert.deepEqual(next.items.map(x=>x.title).sort(),['مستعادة','مهمة ثانية']);
+ assert.equal(next.families.length,2);assert.equal(next.adBanner.title,'إعلان الرئيسية');
+ assert.throws(()=>C.restoreFamilyBackup(db,b,'f2'))});
+t('استعادة عائلة بجوال عائلة أخرى مرفوضة',()=>{const db=backupDb(),b=C.familyBackup(db,'f1',now);
+ b.data.users[0].mobile='0500000002';assert.throws(()=>C.restoreFamilyBackup(db,b,'f1'))});
+t('إعادة ضبط عائلة تبقي حسابها واشتراكها ودفعها',()=>{const {db,removed}=C.resetFamilyData(backupDb(),'f1');
+ assert.equal(removed.items,1);assert.equal(db.items.length,1);assert.equal(db.items[0].familyId,'f2');
+ assert.equal(db.users.length,2);assert.equal(db.payments.length,1);
+ assert.equal(db.families[0].subscription.status,'active');assert.equal(db.invites.length,1)});
+t('إعادة ضبط منصة تبقي المدير وتمسح البنر والأسعار',()=>{const db=C.resetPlatformData(backupDb());
+ assert.equal(db.admin.email,'admin@example.sa');assert.equal(db.families.length,0);
+ assert.equal(db.adBanner.enabled,false);assert.equal(C.annualPrice(db.pricing,'family'),null)});
+t('بنر وأزرار نسخ في مواضعها فقط',()=>{const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ const auth=app.slice(app.indexOf('function renderAuth()'),app.indexOf('async function registerFamily()'));
+ const family=app.slice(app.indexOf('function renderFamily('),app.indexOf('function createInvite()'));
+ assert.ok(auth.includes('${adBannerHtml()}'));assert.ok(!family.includes('adBannerHtml()'));
+ assert.ok(app.includes("['banner','البنر الإعلاني']"));assert.ok(app.includes("backupCard('platform')"));
+ assert.ok(family.includes("u.role==='owner'?backupCard('family')"));
+ assert.ok(app.includes('أخذ نسخة احتياطية')&&app.includes('استعادة النسخة')&&app.includes('إعادة ضبط البيانات'));
+ assert.ok(app.includes('تحذير استعادة نسخة المنصة')&&app.includes('تحذير إعادة ضبط بيانات عائلتك'))});
+
 console.log(`\n${n}/${n} ناجحة`);
