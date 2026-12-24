@@ -204,6 +204,15 @@ function renderAuth(){
  <section class="section"><h2>الباقات — رسم سنوي</h2>${planCards(true)}
  <p class="notice">الاشتراك برسم سنوي فقط، والأسعار الظاهرة من لوحة تحكم إدارة البوابة. الدفع تحويل أو محفظة تختار حسابها، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. <b>لا بيع ولا قبض قبل الحسم النظامي.</b></p></section>
 
+ <section class="section card"><h2>من أين أدخل؟ — أنت مالك المنصة ورب أسرة معًا</h2>
+  <p>لك <b>حسابان منفصلان على هذا الجهاز</b> في التجربة المغلقة، وتدخل كل واحد من مكانه أدناه بنفس الصفحة:</p>
+  <ol>
+   <li><b>كمالك للمنصة:</b> انزل إلى بطاقة «مدير المنصة — دخول حسين كمالك للبوابة». أول مرة على هذا الجهاز اضغط «إعداد مدير المنصة أول مرة» ببريدك وكلمة مرور تختارها، وبعدها يصبح الزر «دخول المدير».</li>
+   <li><b>كرب أسرة:</b> أول مرة على هذا الجهاز سجّل من بطاقة «تسجيل رب أسرة» (اسم العائلة واسمك وجوالك وبريدك وتاريخ ميلادك وكلمة مرور)، وبعدها ادخل من بطاقة «تسجيل الدخول» بجوالك أو بريدك.</li>
+   <li>يجوز أن يكون البريد وكلمة المرور نفسهما للحسابين، لكن إعداد أحدهما لا ينشئ الآخر. ونموذج «تسجيل الدخول» يقبل أيضًا بريد المدير وكلمة مروره فيدخلك كمالك.</li>
+   <li>الحسابات محلية في متصفح هذا الجهاز حتى ربط Firebase؛ ما أنشأته على جهاز آخر لا يظهر هنا، فأنشئ الحسابين أول مرة على الجهاز الذي ستستعمله.</li>
+  </ol>
+  <div class="hero-actions"><a class="btn big" href="#admin">دخول مالك المنصة</a><a class="btn big alt" href="#login">دخول رب الأسرة</a><a class="btn big" href="#register">تسجيل رب أسرة جديد</a></div></section>
  <section class="grid auth-grid">
  <form class="card auth" id="register" onsubmit="event.preventDefault();registerFamily()"><h2>تسجيل رب أسرة</h2><p>تجربة مجانية 14 يومًا بلا بطاقة وبلا تحويل تلقائي لمدفوع.</p>
   <label>اسم العائلة</label><input id="famName" autocomplete="off">
@@ -223,6 +232,12 @@ function renderAuth(){
   <label>بريدك</label><input id="invEmail" type="email">
   ${pwField('invPass','كلمة المرور')}
   <button class="ghost" type="submit">انضمام</button><p id="invMsg"></p></form></div>
+
+ <form class="card admin-box" id="admin" onsubmit="event.preventDefault();${DB.admin?'adminLogin':'adminSetup'}()"><h2>مدير المنصة — دخول حسين كمالك للبوابة</h2>
+  <p>${DB.admin?'حساب المدير مضبوط على هذا الجهاز: ادخل ببريده وكلمة مروره.':'أول مرة على هذا الجهاز: أنشئ حساب مدير المنصة ببريدك وكلمة مرور تختارها، ثم يصبح هذا النموذج دخولًا للمدير.'} يرى الاشتراكات وطلبات الدفع فقط، ولا يرى محتوى أي عائلة. يمكنك استعمال بريدك نفسه لمدير المنصة ولتسجيلك كرب أسرة، فهما حسابان منفصلان في التجربة المغلقة، وحساب المدير محلي في متصفح هذا الجهاز حتى ربط Firebase.</p>
+  <label>بريد المدير</label><input id="admEmail" type="email">${pwField('admPass','كلمة المرور','current-password')}
+  <button class="warn" type="submit">${DB.admin?'دخول المدير':'إعداد مدير المنصة أول مرة'}</button>
+  <p id="admMsg"></p></form>
  </section>
 
  <section class="section"><h2>أسئلة سريعة</h2><div class="faq">
@@ -231,11 +246,7 @@ function renderAuth(){
   <details><summary>هل فيها تتبع موقع أو مراقبة للأبناء؟</summary><p>لا تتبع موقع ولا مراقبة ولا إعلانات. حساب الابن أو الابنة بدعوة وليّه وموافقته الموثقة فقط.</p></details>
   <details><summary>كيف أدفع بعد التجربة؟</summary><p>برسم سنوي بحسب الباقة، تحويلًا أو محفظة برقم الجوال، والتفعيل باعتماد مدير المنصة بعد الاستلام فقط. ولا بيع ولا قبض قبل الحسم النظامي.</p></details>
  </div></section>
- <form class="card admin-box" id="admin" onsubmit="event.preventDefault();${DB.admin?'adminLogin':'adminSetup'}()"><h2>مدير المنصة — دخول حسين كمالك للبوابة</h2>
-  <p>${DB.admin?'حساب المدير مضبوط على هذا الجهاز: ادخل ببريده وكلمة مروره.':'أول مرة على هذا الجهاز: أنشئ حساب مدير المنصة ببريدك وكلمة مرور تختارها، ثم يصبح هذا النموذج دخولًا للمدير.'} يرى الاشتراكات وطلبات الدفع فقط، ولا يرى محتوى أي عائلة. يمكنك استعمال بريدك نفسه لمدير المنصة ولتسجيلك كرب أسرة، فهما حسابان منفصلان في التجربة المغلقة، وحساب المدير محلي في متصفح هذا الجهاز حتى ربط Firebase.</p>
-  <label>بريد المدير</label><input id="admEmail" type="email">${pwField('admPass','كلمة المرور','current-password')}
-  <button class="warn" type="submit">${DB.admin?'دخول المدير':'إعداد مدير المنصة أول مرة'}</button>
-  <p id="admMsg"></p></form>`;
+`;
 }
 
 async function registerFamily(){
@@ -250,8 +261,17 @@ async function registerFamily(){
  session={kind:'user',id:user.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));tab='today';render();
 }
 async function login(){
- const ident=FPCore.clean($('#loginId').value),mobile=FPCore.normalizeSaudiMobile(ident),u=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===ident.toLowerCase()||(mobile&&FPCore.normalizeSaudiMobile(x.mobile)===mobile));
- if(!u||u.passHash!==await hash($('#loginPass').value))return $('#loginMsg').innerHTML='<span class="err">رقم الجوال أو البريد أو كلمة المرور غير صحيحة، أو لا حساب بهذه البيانات على هذا الجهاز. تحقق، أو سجّل كرب أسرة على هذا الجهاز أولًا.</span>';
+ const ident=FPCore.clean($('#loginId').value),mobile=FPCore.normalizeSaudiMobile(ident),passHash=await hash($('#loginPass').value);
+ // دخول موحّد: بريد مدير المنصة وكلمة مروره يدخلان كمالك من النموذج نفسه
+ if(DB.admin&&DB.admin.email===ident.toLowerCase()&&DB.admin.passHash===passHash){
+  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='subs';render();return;
+ }
+ const u=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===ident.toLowerCase()||(mobile&&FPCore.normalizeSaudiMobile(x.mobile)===mobile));
+ if(!u||u.passHash!==passHash){
+  const none=!DB.users.length&&!DB.admin;
+  $('#loginMsg').innerHTML='<span class="err">'+(none?'لا يوجد أي حساب على هذا الجهاز بعد، لا كمالك ولا كرب أسرة. أنشئهما أول مرة من بطاقتي «مدير المنصة» و«تسجيل رب أسرة» في هذه الصفحة.':!u?'لا حساب رب أسرة بهذا الجوال أو البريد على هذا الجهاز. إن لم تسجل هنا من قبل فابدأ من «تسجيل رب أسرة»، وإن كنت تدخل كمالك فاستعمل بريد المدير الذي ضبطته هنا.':'كلمة المرور غير صحيحة لهذا الحساب على هذا الجهاز. تحقق منها وحاول مرة أخرى.')+'</span>';
+  $('#loginMsg').scrollIntoView({behavior:'smooth',block:'center'});return;
+ }
  session={kind:'user',id:u.id};sessionStorage.setItem('fpc-session',JSON.stringify(session));tab='today';render();
 }
 async function joinInvite(){
@@ -273,9 +293,13 @@ async function adminSetup(){
  DB.admin={email,passHash:await hash(pass)};save();session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
 }
 async function adminLogin(){
- if(!DB.admin||DB.admin.email!==FPCore.clean($('#admEmail').value).toLowerCase()||DB.admin.passHash!==await hash($('#admPass').value))
-  return $('#admMsg').innerHTML='<span class="err">بريد المدير أو كلمة مروره غير صحيحة على هذا الجهاز. تحقق من البريد الذي ضبطت به المدير هنا.</span>';
- session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));render();
+ const email=FPCore.clean($('#admEmail').value).toLowerCase(),passHash=await hash($('#admPass').value);
+ if(DB.admin&&DB.admin.email===email&&DB.admin.passHash===passHash){
+  session={kind:'admin'};sessionStorage.setItem('fpc-session',JSON.stringify(session));adminTab='subs';render();return;
+ }
+ const owner=DB.users.find(x=>FPCore.clean(x.email).toLowerCase()===email&&x.passHash===passHash);
+ $('#admMsg').innerHTML='<span class="err">'+(!DB.admin?'حساب مدير المنصة غير مضبوط على هذا الجهاز بعد؛ اضغط «إعداد مدير المنصة أول مرة».':owner?'هذه بيانات حسابك كرب أسرة، لا حساب المالك. ادخل بها من بطاقة «تسجيل الدخول»، أو استعمل بريد المدير وكلمة مروره هنا.':'بريد المدير أو كلمة مروره غير صحيحة على هذا الجهاز. تحقق من البريد الذي ضبطت به المدير هنا.')+'</span>';
+ $('#admMsg').scrollIntoView({behavior:'smooth',block:'center'});
 }
 function renderAdmin(){
  FPCore.expirePaymentRequests(DB.payments);

@@ -24,7 +24,7 @@ t('التاريخ هجري وميلادي دون تكرار',()=>{const d=C.head
 t('الساعة بتوقيت الرياض',()=>assert.ok(C.clockLine(Date.UTC(2026,11,24,5)).includes('٠٨')));
 t('الثيمات الثلاث',()=>assert.deepEqual(Object.keys(C.THEMES),['official','boys','girls']));
 t('تنبيه التحديث',()=>{assert.equal(C.updateStatus('0.3.0','0.4.0').state,'available');assert.equal(C.updateStatus('0.3.0','0.3.0').state,'current');assert.equal(C.updateStatus('0.3.0',null).state,'unknown');assert.equal(C.updateStatus('0.3.3','0.3.4','0.3.4').state,'dismissed');assert.equal(C.updateStatus('0.3.3','0.3.5','0.3.4').state,'available')});
-t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.5'));
+t('رقم الإصدار',()=>assert.equal(C.VERSION,'0.3.6'));
 
 // v0.3.0: أسعار سنوية وأكواد خصم وإدارة مالية — بلا أسعار مزروعة
 t('لا أسعار مزروعة افتراضيًا',()=>{const pr=C.defaultPricing();assert.equal(C.annualPrice(pr,'basic'),null);assert.equal(pr.paymentDeadlineHours,24)});
@@ -136,4 +136,11 @@ t('بنر وأزرار نسخ في مواضعها فقط',()=>{const app=require
  assert.ok(app.includes('أخذ نسخة احتياطية')&&app.includes('استعادة النسخة')&&app.includes('إعادة ضبط البيانات'));
  assert.ok(app.includes('تحذير استعادة نسخة المنصة')&&app.includes('تحذير إعادة ضبط بيانات عائلتك'))});
 
+t('دخول المالك ورب الأسرة واضح وموحّد',()=>{const app=require('fs').readFileSync(__dirname+'/../assets/app.js','utf8');
+ const auth=app.slice(app.indexOf('function renderAuth()'),app.indexOf('async function registerFamily()'));
+ assert.ok(auth.includes('من أين أدخل؟ — أنت مالك المنصة ورب أسرة معًا'));
+ assert.ok(auth.indexOf('id="admin"')<auth.indexOf('أسئلة سريعة')); // admin card beside register/login, not page bottom
+ assert.ok(app.includes("DB.admin.email===ident.toLowerCase()")); // unified login accepts owner
+ assert.ok(app.includes('لا يوجد أي حساب على هذا الجهاز بعد'));
+ assert.equal(C.normalizeSaudiMobile('٠٥٠٠٠٠٠٠٠١'),'0500000001')});
 console.log(`\n${n}/${n} ناجحة`);

@@ -3,7 +3,7 @@ const FPCore=(()=>{
  const PLANS={basic:{name:'أساسية',members:5,features:['لوحة اليوم','مهام ومشاوير','مقاضي','مواعيد']},
  family:{name:'عائلية',members:10,features:['كل الأساسية','نقاط ومكافآت','مصروفات البيت','مناسبات وهدايا']},
  extended:{name:'موسّعة',members:25,features:['كل العائلية','عائلة ممتدة','تقارير وتصدير أوسع']}};
- const VERSION='0.3.5';
+ const VERSION='0.3.6';
  const THEMES={official:{name:'رسمية',desc:'هادئة وواضحة لرب الأسرة'},boys:{name:'أولاد',desc:'ألوان نشيطة وروح مغامرة'},girls:{name:'بنات',desc:'ألوان ناعمة ومبهجة'}};
  const ROLES=['owner','partner','member','child'];
  const DAY=86400000;
@@ -175,7 +175,7 @@ const FPCore=(()=>{
    return{familyId:family.id,familyName:family.name,state:s.state,plan:s.plan,endsAt:s.endsAt,memberCount,createdAt:family.createdAt};
  }
 
- function normalizeSaudiMobile(v){let d=String(v||'').replace(/\D/g,'');if(d.startsWith('966'))d='0'+d.slice(3);if(d.startsWith('5')&&d.length===9)d='0'+d;return /^05\d{8}$/.test(d)?d:null}
+ function normalizeSaudiMobile(v){let d=String(v||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g,'');if(d.startsWith('966'))d='0'+d.slice(3);if(d.startsWith('5')&&d.length===9)d='0'+d;return /^05\d{8}$/.test(d)?d:null}
  function validateHeadRegistration(x,users=[]){
    const mobile=normalizeSaudiMobile(x&&x.mobile),email=clean(x&&x.email).toLowerCase();
    if(!clean(x&&x.familyName)||!clean(x&&x.name))return'أكمل اسم العائلة واسم رب الأسرة';
@@ -200,6 +200,7 @@ const FPCore=(()=>{
  function updateStatus(current,latest,dismissed){if(!latest)return{state:'unknown',message:'تعذر التحقق من التحديثات'};if(compareVersions(latest,current)<=0)return{state:'current',message:'أنت على أحدث إصدار'};if(dismissed&&String(dismissed)===String(latest))return{state:'dismissed',message:'طُبّق التحديث'};return{state:'available',message:`يوجد تحديث جديد v${latest}`}}
 
  // --- النسخة الاحتياطية والاستعادة وإعادة الضبط والبنر الإعلاني (v0.3.5) ---
+ // v0.3.6: دخول موحّد واضح للمالك ورب الأسرة وأرقام عربية في الجوال
  const cloneJson=x=>JSON.parse(JSON.stringify(x));
  function defaultAdBanner(){return{enabled:false,title:'',text:'',ctaLabel:'',ctaUrl:'',image:null}}
  function validateAdBanner(x={}){
