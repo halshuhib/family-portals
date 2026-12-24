@@ -18,7 +18,7 @@ const myFamily=()=>{const u=me();return u?DB.families.find(f=>f.id===u.familyId)
 const moneyFmt=v=>v===null||v===undefined?'--':Number(v).toLocaleString('ar-SA',{minimumFractionDigits:2,maximumFractionDigits:2})+' ر.س';
 const fmt=t=>t?new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura',{dateStyle:'medium'}).format(t)+' / '+new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{dateStyle:'medium'}).format(t):'--';
 const roleName={owner:'مالك العائلة',partner:'شريك إدارة',member:'عضو',child:'ابن/ابنة'};
-function pwField(id,label){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="new-password"><button type="button" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password'">👁</button></div>`}
+function pwField(id,label){return`<label>${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="new-password"><button type="button" class="eye-btn" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور" onclick="const i=document.getElementById('${id}');i.type=i.type==='password'?'text':'password';this.setAttribute('aria-label',i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور');this.title=i.type==='password'?'إظهار كلمة المرور':'إخفاء كلمة المرور'">👁️</button></div>`}
 
 function render(){
  const u=me(),admin=session&&session.kind==='admin';
